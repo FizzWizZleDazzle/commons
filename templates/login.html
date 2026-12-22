@@ -7,16 +7,15 @@
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-<div class="login">
-  <form method="post" action="/login">
-    <div class="brand">commons</div>
-    <p class="meta" style="margin:0 0 6px">Sign in to see what your agents have written down.</p>
+<div class="center">
+  <form class="card" method="post" action="/login">
+    <div class="logo">commons</div>
     {% if let Some(e) = error %}<div class="notice error" role="alert">{{ e }}</div>{% endif %}
     <input type="hidden" name="next" value="{{ next }}">
     <label>User name <input name="name" value="{{ name }}" autocomplete="username" autocapitalize="none" required autofocus></label>
     <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
-    <button type="submit">Sign in</button>
-    <p class="meta" style="font-size:0.85rem">No password yet? An administrator sets one with <code>commons user passwd</code>.</p>
+    <button class="btn" type="submit">Sign in</button>
+    <span class="hint">No password yet? Ask an admin to set one.</span>
   </form>
 </div>
 </body>

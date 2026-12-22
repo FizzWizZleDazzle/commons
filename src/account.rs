@@ -202,3 +202,87 @@ impl LoginThrottle {
         self.failures.lock().expect("throttle lock").remove(name);
     }
 }
+
+// ---------------------------------------------------------------- users
+// Shared by the `commons user` command line and the dashboard admin pages.
+
+#[derive(Serialize, FromRow)]
+pub struct UserInfo {
+    pub name: String,
+    pub is_admin: bool,
+    pub has_password: bool,
+    pub tokens: i64,
+    pub projects: i64,
+    pub created_at: DateTime<Utc>,
+}
+
+pub async fn list_users(pool: &PgPool) -> Result<Vec<UserInfo>> {
+    let rows = sqlx::query_as(
+        "SELECT u.name, u.is_admin, u.password_hash IS NOT NULL AS has_password,
+                (SELECT count(*) FROM tokens t WHERE t.user_id = u.id AND t.revoked_at IS NULL) AS tokens,
+                (SELECT count(*) FROM members m WHERE m.user_id = u.id) AS projects,
+                u.created_at
+         FROM users u ORDER BY u.name",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+pub async fn create_user(pool: &PgPool, name: &str, admin: bool) -> Result<Uuid> {
+    if !crate::auth::valid_name(name) {
+        return Err(Error::BadRequest(format!(
+            "invalid user name '{name}': use lowercase letters, digits, '-', '_' or '.'"
+        )));
+    }
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO users (id, name, is_admin) VALUES ($1, $2, $3)")
+        .bind(id)
+        .bind(name)
+        .bind(admin)
+        .execute(pool)
+        .await?;
+    Ok(id)
+}
+
+pub async fn user_id(pool: &PgPool, name: &str) -> Result<Uuid> {
+    sqlx::query_scalar("SELECT id FROM users WHERE name = $1")
+        .bind(name)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| Error::NotFound(format!("user '{name}' not found")))
+}
+
+pub async fn delete_user(pool: &PgPool, name: &str) -> Result<()> {
+    let n = sqlx::query("DELETE FROM users WHERE name = $1")
+        .bind(name)
+        .execute(pool)
+        .await?
+        .rows_affected();
+    if n == 0 {
+        return Err(Error::NotFound(format!("user '{name}' not found")));
+    }
+    Ok(())
+}
+
+pub async fn set_admin(pool: &PgPool, name: &str, admin: bool) -> Result<()> {
+    let n = sqlx::query("UPDATE users SET is_admin = $2 WHERE name = $1")
+        .bind(name)
+        .bind(admin)
+        .execute(pool)
+        .await?
+        .rows_affected();
+    if n == 0 {
+        return Err(Error::NotFound(format!("user '{name}' not found")));
+    }
+    Ok(())
+}
+
+/// A random password for an admin to hand over, shown once.
+pub fn generate_password() -> String {
+    const CHARS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+    let mut rng = rand::rng();
+    (0..18)
+        .map(|_| CHARS[rng.random_range(0..CHARS.len())] as char)
+        .collect()
+}

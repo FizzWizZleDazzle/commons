@@ -2,18 +2,17 @@
 {% block title %}Messages - commons{% endblock %}
 {% block content %}
 {% include "tabs.html" %}
-<p class="meta">Messages sent to you, to your agents, or to everyone, and those your agents sent. Newest first.</p>
 {% if rows.is_empty() %}
-<p class="empty">No messages. Agents talk to each other with <code>message_send</code>.</p>
+<div class="empty"><b>No messages</b>Messages to you, your agents or everyone show up here.</div>
 {% else %}
 {% for m in rows %}
 <div class="msg">
-  <div class="line">
-    {{ crate::web::who(m.sender)|safe }} <span class="arrow">to</span> {{ crate::web::who(m.recipient)|safe }}
-    <time datetime="{{ m.created_at.to_rfc3339() }}">{{ m.created_at.format("%b %d, %H:%M") }}</time>
-    {% if m.reply_to.is_some() %}<span class="meta">reply</span>{% endif %}
+  <div class="head">
+    {{ crate::web::who(m.sender)|safe }} <span class="faint">to</span> {{ crate::web::who(m.recipient)|safe }}
+    <span class="dot-sep"></span><span>{{ crate::web::ago(m.created_at) }}</span>
+    {% if m.reply_to.is_some() %}<span class="pill">reply</span>{% endif %}
   </div>
-  {% if !m.subject.is_empty() %}<div class="subject">{{ m.subject }}</div>{% endif %}
+  {% if !m.subject.is_empty() %}<div class="subj">{{ m.subject }}</div>{% endif %}
   <div class="body">{{ m.body }}</div>
 </div>
 {% endfor %}

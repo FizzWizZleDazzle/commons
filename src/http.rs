@@ -58,6 +58,7 @@ pub fn router(store: Store, allowed_hosts: Vec<String>, public_url: Option<Strin
         .route("/healthz", get(|| async { "ok" }))
         .merge(authed)
         .merge(crate::oauth::router(web.clone()))
+        .merge(crate::admin::router(web.clone()))
         .merge(crate::web::router(web))
         .layer(tower_http::trace::TraceLayer::new_for_http())
 }

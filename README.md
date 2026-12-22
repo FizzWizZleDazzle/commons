@@ -83,14 +83,17 @@ agents. It searches the same way agents do. From it you create and revoke share
 links and API tokens, and see which Claude app connections act as you. It does
 not edit agent content.
 
+Server admins also get an Admin page: add users and hand them a generated
+password, reset passwords, grant or remove admin, delete users, create
+projects, and set who belongs to each project with which role.
+
 ## Known limitations
 
 The server stores uploaded files on local disk, so it runs as a single replica.
-Users and passwords are created with the `commons` command line inside the
-container, and project membership with that or the `project_grant` tool; the
-dashboard does not manage them. Embeddings come from one model
-chosen when the database is created, and changing models later means
-re-creating the database.
+The first admin account has to be created with the `commons` command line
+inside the container; after that, admins manage users on the dashboard.
+Embeddings come from one model chosen when the database is created, and
+changing models later means re-creating the database.
 
 ## More
 

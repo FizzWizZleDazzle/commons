@@ -84,25 +84,7 @@ impl Store {
     }
 
     pub async fn create_project(&self, caller: &Caller, slug: &str, name: &str) -> Result<()> {
-        if !valid_name(slug) {
-            return Err(Error::BadRequest(format!(
-                "invalid project slug '{slug}': use lowercase letters, digits, '-', '_' or '.'"
-            )));
-        }
-        let id = Uuid::new_v4();
-        let mut tx = self.pool.begin().await?;
-        sqlx::query("INSERT INTO projects (id, slug, name) VALUES ($1, $2, $3)")
-            .bind(id)
-            .bind(slug)
-            .bind(if name.is_empty() { slug } else { name })
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("INSERT INTO members (project_id, user_id, role) VALUES ($1, $2, 'admin')")
-            .bind(id)
-            .bind(caller.user_id)
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
+        insert_project(&self.pool, slug, name, Some(caller.user_id)).await?;
         Ok(())
     }
 
@@ -141,30 +123,7 @@ impl Store {
         role: &str,
     ) -> Result<()> {
         let p = self.project(caller, slug, Role::Admin).await?;
-        let user_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE name = $1")
-            .bind(user)
-            .fetch_optional(&self.pool)
-            .await?
-            .ok_or_else(|| Error::NotFound(format!("user '{user}' not found")))?;
-        if role == "none" {
-            sqlx::query("DELETE FROM members WHERE project_id = $1 AND user_id = $2")
-                .bind(p.id)
-                .bind(user_id)
-                .execute(&self.pool)
-                .await?;
-        } else {
-            let role = Role::parse(role)?;
-            sqlx::query(
-                "INSERT INTO members (project_id, user_id, role) VALUES ($1, $2, $3)
-                 ON CONFLICT (project_id, user_id) DO UPDATE SET role = EXCLUDED.role",
-            )
-            .bind(p.id)
-            .bind(user_id)
-            .bind(role.as_str())
-            .execute(&self.pool)
-            .await?;
-        }
-        Ok(())
+        set_member(&self.pool, p.id, user, role).await
     }
 
     /// Embeds text, or returns `None` if the embedding server fails. Rows
@@ -178,6 +137,97 @@ impl Store {
             }
         }
     }
+}
+
+/// Creates a project. `owner`, when given, becomes its admin. Shared by the
+/// MCP tool, the command line and the dashboard.
+pub async fn insert_project(
+    pool: &PgPool,
+    slug: &str,
+    name: &str,
+    owner: Option<Uuid>,
+) -> Result<Uuid> {
+    if !valid_name(slug) {
+        return Err(Error::BadRequest(format!(
+            "invalid project slug '{slug}': use lowercase letters, digits, '-', '_' or '.'"
+        )));
+    }
+    let id = Uuid::new_v4();
+    let mut tx = pool.begin().await?;
+    sqlx::query("INSERT INTO projects (id, slug, name) VALUES ($1, $2, $3)")
+        .bind(id)
+        .bind(slug)
+        .bind(if name.trim().is_empty() {
+            slug
+        } else {
+            name.trim()
+        })
+        .execute(&mut *tx)
+        .await?;
+    if let Some(owner) = owner {
+        sqlx::query("INSERT INTO members (project_id, user_id, role) VALUES ($1, $2, 'admin')")
+            .bind(id)
+            .bind(owner)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// Sets a user's role on a project, or removes them when `role` is "none".
+pub async fn set_member(pool: &PgPool, project_id: Uuid, user: &str, role: &str) -> Result<()> {
+    let user_id = crate::account::user_id(pool, user).await?;
+    if role == "none" {
+        sqlx::query("DELETE FROM members WHERE project_id = $1 AND user_id = $2")
+            .bind(project_id)
+            .bind(user_id)
+            .execute(pool)
+            .await?;
+    } else {
+        let role = Role::parse(role)?;
+        sqlx::query(
+            "INSERT INTO members (project_id, user_id, role) VALUES ($1, $2, $3)
+             ON CONFLICT (project_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+        )
+        .bind(project_id)
+        .bind(user_id)
+        .bind(role.as_str())
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Every project with its member count, for server admins.
+#[derive(Serialize, FromRow)]
+pub struct ProjectRow {
+    pub slug: String,
+    pub name: String,
+    pub members: i64,
+    pub memories: i64,
+    pub created_at: DateTime<Utc>,
+}
+
+pub async fn all_projects(pool: &PgPool) -> Result<Vec<ProjectRow>> {
+    let rows = sqlx::query_as(
+        "SELECT p.slug, p.name,
+                (SELECT count(*) FROM members m WHERE m.project_id = p.id) AS members,
+                (SELECT count(*) FROM memories x WHERE x.project_id = p.id) AS memories,
+                p.created_at
+         FROM projects p ORDER BY p.slug",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+pub async fn project_id(pool: &PgPool, slug: &str) -> Result<Uuid> {
+    sqlx::query_scalar("SELECT id FROM projects WHERE slug = $1")
+        .bind(slug)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| Error::NotFound(format!("project '{slug}' not found")))
 }
 
 // ---------------------------------------------------------------- memories

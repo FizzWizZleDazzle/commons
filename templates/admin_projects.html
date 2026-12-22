@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Projects - commons{% endblock %}
+{% block content %}
+{% let section = "projects" %}
+{% include "admin_nav.html" %}
+{% if let Some(e) = error %}<div class="notice error" role="alert">{{ e }}</div>{% endif %}
+<form class="form-line" method="post" action="/admin/projects">
+  <input type="hidden" name="csrf" value="{{ c.csrf }}">
+  <input name="slug" placeholder="slug, e.g. myapp" aria-label="Project slug" pattern="[a-z0-9._\-]{1,64}" autocapitalize="none" required>
+  <input name="name" placeholder="Display name (optional)" aria-label="Display name">
+  <select name="owner" aria-label="Owner">
+    {% for u in users %}<option value="{{ u.name }}"{% if u.name == c.user %} selected{% endif %}>{{ u.name }}</option>{% endfor %}
+  </select>
+  <button class="btn" type="submit">Create project</button>
+</form>
+{% if rows.is_empty() %}
+<div class="empty"><b>No projects yet</b>Create one above, or let an agent create one with <code>project_create</code>.</div>
+{% else %}
+<ul class="list">
+  {% for p in rows %}
+  <li><a class="item" href="/admin/projects/{{ p.slug }}">
+    <span class="t">{{ p.name }}</span>
+    <span class="r">{{ p.members }} {% if p.members == 1 %}member{% else %}members{% endif %}</span>
+    <span class="m"><span class="mono">{{ p.slug }}</span><span class="dot-sep"></span>{{ p.memories }} memories<span class="dot-sep"></span>created {{ crate::web::ago(p.created_at) }}</span>
+  </a></li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

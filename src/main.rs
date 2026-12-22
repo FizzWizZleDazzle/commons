@@ -1,4 +1,5 @@
 mod account;
+mod admin;
 mod auth;
 mod db;
 mod embed;
@@ -17,7 +18,7 @@ use clap::{Args, Parser, Subcommand};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::auth::{create_token, valid_name};
+use crate::auth::create_token;
 use crate::embed::Embedder;
 use crate::store::Store;
 
@@ -209,34 +210,20 @@ async fn serve(pool: PgPool, dim: usize, args: ServeArgs) -> anyhow::Result<()> 
 }
 
 async fn user_id(pool: &PgPool, name: &str) -> anyhow::Result<Uuid> {
-    sqlx::query_scalar("SELECT id FROM users WHERE name = $1")
-        .bind(name)
-        .fetch_optional(pool)
-        .await?
-        .with_context(|| format!("user '{name}' not found"))
+    account::user_id(pool, name).await.map_err(err)
 }
 
 async fn user_cmd(pool: &PgPool, cmd: UserCmd) -> anyhow::Result<()> {
     match cmd {
         UserCmd::Add { name, admin } => {
-            if !valid_name(&name) {
-                bail!("invalid user name '{name}': use lowercase letters, digits, '-', '_' or '.'");
-            }
-            sqlx::query("INSERT INTO users (id, name, is_admin) VALUES ($1, $2, $3)")
-                .bind(Uuid::new_v4())
-                .bind(&name)
-                .bind(admin)
-                .execute(pool)
-                .await?;
+            account::create_user(pool, &name, admin)
+                .await
+                .map_err(err)?;
             println!("created user {name}");
         }
         UserCmd::List => {
-            let rows: Vec<(String, bool)> =
-                sqlx::query_as("SELECT name, is_admin FROM users ORDER BY name")
-                    .fetch_all(pool)
-                    .await?;
-            for (name, admin) in rows {
-                println!("{name}{}", if admin { " (admin)" } else { "" });
+            for u in account::list_users(pool).await.map_err(err)? {
+                println!("{}{}", u.name, if u.is_admin { " (admin)" } else { "" });
             }
         }
         UserCmd::Passwd { name } => {
@@ -244,22 +231,19 @@ async fn user_cmd(pool: &PgPool, cmd: UserCmd) -> anyhow::Result<()> {
             let password = read_password()?;
             account::set_password(pool, id, &password)
                 .await
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
+                .map_err(err)?;
             println!("password set for {name}; their dashboard sessions were signed out");
         }
         UserCmd::Remove { name } => {
-            let n = sqlx::query("DELETE FROM users WHERE name = $1")
-                .bind(&name)
-                .execute(pool)
-                .await?
-                .rows_affected();
-            if n == 0 {
-                bail!("user '{name}' not found");
-            }
+            account::delete_user(pool, &name).await.map_err(err)?;
             println!("removed user {name}");
         }
     }
     Ok(())
+}
+
+fn err(e: error::Error) -> anyhow::Error {
+    anyhow::anyhow!("{e}")
 }
 
 async fn token_cmd(pool: &PgPool, cmd: TokenCmd) -> anyhow::Result<()> {
@@ -308,41 +292,18 @@ async fn token_cmd(pool: &PgPool, cmd: TokenCmd) -> anyhow::Result<()> {
 async fn project_cmd(pool: &PgPool, cmd: ProjectCmd) -> anyhow::Result<()> {
     match cmd {
         ProjectCmd::Add { slug, name, owner } => {
-            if !valid_name(&slug) {
-                bail!(
-                    "invalid project slug '{slug}': use lowercase letters, digits, '-', '_' or '.'"
-                );
-            }
-            let id = Uuid::new_v4();
-            let mut tx = pool.begin().await?;
-            sqlx::query("INSERT INTO projects (id, slug, name) VALUES ($1, $2, $3)")
-                .bind(id)
-                .bind(&slug)
-                .bind(if name.is_empty() { &slug } else { &name })
-                .execute(&mut *tx)
-                .await?;
-            if let Some(owner) = owner {
-                let uid = user_id(pool, &owner).await?;
-                sqlx::query(
-                    "INSERT INTO members (project_id, user_id, role) VALUES ($1, $2, 'admin')",
-                )
-                .bind(id)
-                .bind(uid)
-                .execute(&mut *tx)
-                .await?;
-            }
-            tx.commit().await?;
+            let owner = match owner {
+                Some(o) => Some(user_id(pool, &o).await?),
+                None => None,
+            };
+            store::insert_project(pool, &slug, &name, owner)
+                .await
+                .map_err(err)?;
             println!("created project {slug}");
         }
         ProjectCmd::List => {
-            let rows: Vec<(String, String, i64)> = sqlx::query_as(
-                "SELECT p.slug, p.name, count(m.user_id) FROM projects p
-                 LEFT JOIN members m ON m.project_id = p.id GROUP BY p.id ORDER BY p.slug",
-            )
-            .fetch_all(pool)
-            .await?;
-            for (slug, name, members) in rows {
-                println!("{slug}  {name}  ({members} members)");
+            for p in store::all_projects(pool).await.map_err(err)? {
+                println!("{}  {}  ({} members)", p.slug, p.name, p.members);
             }
         }
         ProjectCmd::Grant {
@@ -350,30 +311,10 @@ async fn project_cmd(pool: &PgPool, cmd: ProjectCmd) -> anyhow::Result<()> {
             user,
             role,
         } => {
-            let pid: Uuid = sqlx::query_scalar("SELECT id FROM projects WHERE slug = $1")
-                .bind(&project)
-                .fetch_optional(pool)
-                .await?
-                .with_context(|| format!("project '{project}' not found"))?;
-            let uid = user_id(pool, &user).await?;
-            if role == "none" {
-                sqlx::query("DELETE FROM members WHERE project_id = $1 AND user_id = $2")
-                    .bind(pid)
-                    .bind(uid)
-                    .execute(pool)
-                    .await?;
-            } else {
-                let role = auth::Role::parse(&role).map_err(|e| anyhow::anyhow!("{e}"))?;
-                sqlx::query(
-                    "INSERT INTO members (project_id, user_id, role) VALUES ($1, $2, $3)
-                     ON CONFLICT (project_id, user_id) DO UPDATE SET role = EXCLUDED.role",
-                )
-                .bind(pid)
-                .bind(uid)
-                .bind(role.as_str())
-                .execute(pool)
-                .await?;
-            }
+            let pid = store::project_id(pool, &project).await.map_err(err)?;
+            store::set_member(pool, pid, &user, &role)
+                .await
+                .map_err(err)?;
             println!("{user} on {project}: {role}");
         }
     }

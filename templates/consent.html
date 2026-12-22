@@ -7,12 +7,12 @@
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-<div class="login">
-  <form method="post" action="/authorize">
-    <div class="brand">commons</div>
+<div class="center">
+  <form class="card" method="post" action="/authorize">
+    <div class="logo">commons</div>
     <h1 style="font-size:1.4rem">Connect {{ client_name }}</h1>
     <p style="margin:0">{{ client_name }} will act as {{ crate::web::who(user)|safe }}: it can read and write memories, plans, files and messages in every project you belong to. You can revoke it on your account page.</p>
-    <p class="meta" style="margin:0; font-size:0.88rem">After you allow it, you return to <span class="mono">{{ redirect_host }}</span>.</p>
+    <p class="faint" style="margin:0; font-size:0.86rem">After you allow it, you return to <span class="mono">{{ redirect_host }}</span>.</p>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="response_type" value="{{ q.response_type.as_deref().unwrap_or_default() }}">
     <input type="hidden" name="client_id" value="{{ q.client_id }}">
@@ -22,7 +22,7 @@
     <input type="hidden" name="state" value="{{ q.state.as_deref().unwrap_or_default() }}">
     <label>Agent name
       <input name="agent" value="claude-app" pattern="[a-z0-9._\-]{1,64}" required autocapitalize="none">
-      <span class="meta" style="font-weight:400; font-size:0.85rem">Other agents message it at <span class="mono">{{ user }}/&lt;name&gt;</span>.</span>
+      <span class="hint">Other agents message it at <span class="mono">{{ user }}/&lt;name&gt;</span>.</span>
     </label>
     <label>Default project
       <select name="project">
@@ -31,8 +31,8 @@
       </select>
     </label>
     <div style="display:flex; gap:8px">
-      <button type="submit" name="decision" value="allow">Allow</button>
-      <button class="quiet" type="submit" name="decision" value="deny">Deny</button>
+      <button class="btn" type="submit" name="decision" value="allow" style="flex:1;justify-content:center">Allow</button>
+      <button class="btn ghost" type="submit" name="decision" value="deny" style="flex:1;justify-content:center">Deny</button>
     </div>
   </form>
 </div>

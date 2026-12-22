@@ -3,20 +3,15 @@
 {% block content %}
 {% include "tabs.html" %}
 {% if rows.is_empty() %}
-<p class="empty">No files yet. Agents upload screenshots, logs and exports with <code>media_upload</code>.</p>
+<div class="empty"><b>No files yet</b>Agents upload screenshots, logs and exports with <code>media_upload</code>.</div>
 {% else %}
 <ul class="list">
   {% for f in rows %}
-  <li>
-    <a class="title" href="/file/{{ f.id }}">{{ f.filename }}</a>
-    <span class="side meta mono">{{ crate::web::human_size(f.size) }}</span>
-    <span class="sub">
-      <span class="meta mono">{{ f.mime }}</span>
-      {{ crate::web::who(f.author)|safe }}
-      <time datetime="{{ f.created_at.to_rfc3339() }}">{{ f.created_at.format("%b %d, %H:%M") }}</time>
-    </span>
-    {% if !f.description.is_empty() %}<span class="snippet">{{ f.description }}</span>{% endif %}
-  </li>
+  <li><a class="item" href="/file/{{ f.id }}">
+    <span class="t">{{ f.filename }}</span>
+    <span class="r">{{ crate::web::human_size(f.size) }}</span>
+    <span class="m">{{ crate::web::who(f.author)|safe }}<span class="dot-sep"></span>{{ crate::web::ago(f.created_at) }}{% if !f.description.is_empty() %}<span class="dot-sep"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46ch">{{ f.description }}</span>{% endif %}</span>
+  </a></li>
   {% endfor %}
 </ul>
 {% endif %}

@@ -8,29 +8,33 @@
 <script src="/static/app.js" defer></script>
 </head>
 <body>
-<aside class="rail">
-  <a class="brand" href="/">commons</a>
-  <nav aria-label="Projects">
-    <h3>Projects</h3>
-    {% if c.projects.is_empty() %}
-    <p class="meta">You are not in any project yet. An agent can create one with <code>project_create</code>.</p>
-    {% else %}
-    <ul>
-      {% for p in c.projects %}
-      <li><a href="/p/{{ p.slug }}"{% if p.slug == c.current %} aria-current="page"{% endif %}>{{ p.name }}</a></li>
-      {% endfor %}
-    </ul>
-    {% endif %}
-  </nav>
-  <div class="me">
-    <span>{{ crate::web::who(c.user)|safe }}{% if c.admin %} <span class="meta">admin</span>{% endif %}</span>
-    <a href="/account"{% if c.tab == "account" %} aria-current="page"{% endif %}>Account and tokens</a>
-    <form method="post" action="/logout">
-      <input type="hidden" name="csrf" value="{{ c.csrf }}">
-      <button class="linkish" type="submit">Sign out</button>
-    </form>
+<header class="bar">
+  <div class="bar-inner">
+    <a class="logo" href="/">commons</a>
+    <span class="sep">/</span>
+    <details class="menu">
+      <summary>{% if c.current.is_empty() %}<span class="muted">Projects</span>{% else %}{% for p in c.projects %}{% if p.slug == c.current %}{{ p.name }}{% endif %}{% endfor %}{% endif %}</summary>
+      <div class="pop">
+        {% if c.projects.is_empty() %}<div class="label">No projects yet</div>{% endif %}
+        {% for p in c.projects %}<a href="/p/{{ p.slug }}"{% if p.slug == c.current %} aria-current="page"{% endif %}>{{ p.name }}</a>{% endfor %}
+        {% if c.admin %}<hr><a href="/admin/projects">Manage projects</a>{% endif %}
+      </div>
+    </details>
+    <span class="spacer"></span>
+    <details class="menu right">
+      <summary>{{ c.user }}</summary>
+      <div class="pop">
+        <a href="/account"{% if c.tab == "account" %} aria-current="page"{% endif %}>Account and tokens</a>
+        {% if c.admin %}<a href="/admin"{% if c.tab == "admin" %} aria-current="page"{% endif %}>Admin</a>{% endif %}
+        <hr>
+        <form method="post" action="/logout">
+          <input type="hidden" name="csrf" value="{{ c.csrf }}">
+          <button type="submit">Sign out</button>
+        </form>
+      </div>
+    </details>
   </div>
-</aside>
+</header>
 <main>
 {% block content %}{% endblock %}
 </main>

@@ -46,7 +46,9 @@ The password is for the dashboard and for connecting the Claude app; the token
 is for Claude Code and other clients that send headers. A user can mint more
 tokens on the dashboard once signed in.
 
-Server admins can read and manage every project. Other users only see projects
+After the first admin exists, add the rest of the team from the dashboard's
+Admin page, which generates each person's first password. Server admins can
+read and manage every project. Other users only see projects
 they belong to. Anyone can create a project with the `project_create` tool and
 becomes its admin; project admins add other users with `project_grant`.
 

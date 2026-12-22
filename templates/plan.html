@@ -1,33 +1,30 @@
 {% extends "base.html" %}
 {% block title %}{{ p.title }} - commons{% endblock %}
 {% block content %}
-<p class="meta"><a href="/p/{{ c.current }}/plans">Plans</a></p>
+<a class="back" href="/p/{{ c.current }}/plans">Plans</a>
 <h1>{{ p.title }}</h1>
-<div class="detail-meta">
-  <span class="status {{ p.status }}">{{ p.status }}</span>
+<div class="meta">
+  <span class="pill{% if p.status == "active" %} green{% else if p.status == "abandoned" %} red{% endif %}">{{ p.status }}</span>
   {{ crate::web::who(p.author)|safe }}
-  <span class="meta">updated <time datetime="{{ p.updated_at.to_rfc3339() }}">{{ p.updated_at.format("%Y-%m-%d %H:%M UTC") }}</time></span>
+  <span class="dot-sep"></span><span title="{{ p.updated_at.format("%Y-%m-%d %H:%M UTC") }}">updated {{ crate::web::ago(p.updated_at) }}</span>
 </div>
 {% if !p.body.is_empty() %}<article class="prose">{{ html|safe }}</article>{% endif %}
 <h2>Steps</h2>
 {% if p.steps.0.is_empty() %}
-<p class="empty">This plan has no steps.</p>
+<p class="muted">This plan has no steps.</p>
 {% else %}
 <ol class="steplist">
   {% for st in p.steps.0 %}
   <li class="{{ st.status }}">
-    <span class="steps"><i class="{{ st.status }}"></i></span>
+    <span class="box {{ st.status }}" title="{{ st.status }}"></span>
     <div>
-      <div class="text">{{ st.text }}</div>
-      {% if let Some(n) = st.note %}<div class="meta" style="font-size:0.88rem">{{ n }}</div>{% endif %}
+      <div class="txt">{{ st.text }}</div>
+      {% if let Some(n) = st.note %}<div class="muted" style="font-size:0.86rem">{{ n }}</div>{% endif %}
     </div>
-    <div style="text-align:right">
-      <span class="status {{ st.status }}">{{ st.status }}</span>
-      {% if let Some(o) = st.owner %}<div>{{ crate::web::who(o)|safe }}</div>{% endif %}
-    </div>
+    <div>{% if let Some(o) = st.owner %}{{ crate::web::who(o)|safe }}{% endif %}</div>
   </li>
   {% endfor %}
 </ol>
 {% endif %}
-<p class="meta id">{{ p.id }}</p>
+<div class="id">{{ p.id }}</div>
 {% endblock %}

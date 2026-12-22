@@ -6,9 +6,14 @@
 # keep the agent working so it can answer them before it finishes.
 #
 # Needs curl and jq. Reads COMMONS_URL, COMMONS_TOKEN, COMMONS_AGENT and
-# (optionally) COMMONS_PROJECT from the environment. Exits quietly when
-# they are unset or the server is unreachable, so it never blocks work.
+# (optionally) COMMONS_PROJECT from the environment, or from the file named
+# by COMMONS_ENV (default ~/.config/commons/env) when they are unset. Exits
+# quietly when they are missing or the server is unreachable, so it never
+# blocks work.
 
+if [ -z "$COMMONS_TOKEN" ] && [ -f "${COMMONS_ENV:-$HOME/.config/commons/env}" ]; then
+    . "${COMMONS_ENV:-$HOME/.config/commons/env}"
+fi
 [ -n "$COMMONS_URL" ] && [ -n "$COMMONS_TOKEN" ] || exit 0
 
 input=$(cat)

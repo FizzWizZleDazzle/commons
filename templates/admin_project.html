@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}{{ name }} - commons{% endblock %}
+{% block content %}
+<a class="back" href="/admin/projects">Projects</a>
+<div class="page-head">
+  <h1>{{ name }}</h1>
+  <a class="btn ghost" href="/p/{{ slug }}">Open project</a>
+</div>
+{% if name != slug %}<p class="muted mono" style="margin-top:4px">{{ slug }}</p>{% endif %}
+<h2>Members</h2>
+{% if !others.is_empty() %}
+<form class="form-line" method="post" action="/admin/projects/{{ slug }}/members">
+  <input type="hidden" name="csrf" value="{{ c.csrf }}">
+  <select name="user" aria-label="User">{% for u in others %}<option>{{ u }}</option>{% endfor %}</select>
+  <select name="role" aria-label="Role">
+    <option value="read">Read</option>
+    <option value="write" selected>Write</option>
+    <option value="admin">Admin</option>
+  </select>
+  <button class="btn" type="submit">Add member</button>
+</form>
+{% endif %}
+{% if members.is_empty() %}
+<p class="muted">No members. Server admins can still open it.</p>
+{% else %}
+<table>
+  <thead><tr><th>User</th><th>Role</th><th></th></tr></thead>
+  <tbody>
+  {% for m in members %}
+  <tr>
+    <td>{{ crate::web::who(m.user)|safe }}</td>
+    <td>
+      <form class="row" method="post" action="/admin/projects/{{ slug }}/members">
+        <input type="hidden" name="csrf" value="{{ c.csrf }}">
+        <input type="hidden" name="user" value="{{ m.user }}">
+        <select name="role" aria-label="Role for {{ m.user }}">
+          <option value="read"{% if m.role == "read" %} selected{% endif %}>Read</option>
+          <option value="write"{% if m.role == "write" %} selected{% endif %}>Write</option>
+          <option value="admin"{% if m.role == "admin" %} selected{% endif %}>Admin</option>
+        </select>
+        <button class="btn ghost small" type="submit">Save</button>
+      </form>
+    </td>
+    <td class="actions">
+      <form method="post" action="/admin/projects/{{ slug }}/members" data-confirm="Remove {{ m.user }} from {{ name }}?">
+        <input type="hidden" name="csrf" value="{{ c.csrf }}">
+        <input type="hidden" name="user" value="{{ m.user }}">
+        <input type="hidden" name="role" value="none">
+        <button class="btn danger small" type="submit">Remove</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+<p class="faint" style="font-size:0.84rem; margin-top:14px">Read can see everything. Write can also add and change memories, plans, files and messages. Admin can also manage members.</p>
+{% endblock %}

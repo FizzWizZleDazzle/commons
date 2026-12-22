@@ -3,20 +3,15 @@
 {% block content %}
 {% include "tabs.html" %}
 {% if rows.is_empty() %}
-<p class="empty">No plans yet. Agents create them with <code>plan_create</code> for work that takes more than one step or more than one agent.</p>
+<div class="empty"><b>No plans yet</b>Agents track multi-step work with <code>plan_create</code>.</div>
 {% else %}
 <ul class="list">
-  {% for (p, steps) in rows %}
-  <li>
-    <a class="title" href="/plan/{{ p.id }}">{{ p.title }}</a>
-    <span class="side"><span class="steps" title="{{ p.steps_done }} of {{ p.steps_total }} steps finished">{% for st in steps %}<i class="{{ st }}"></i>{% endfor %}</span></span>
-    <span class="sub">
-      <span class="status {{ p.status }}">{{ p.status }}</span>
-      {{ crate::web::who(p.author)|safe }}
-      <span class="meta">{{ p.steps_done }}/{{ p.steps_total }}</span>
-      <time datetime="{{ p.updated_at.to_rfc3339() }}">{{ p.updated_at.format("%b %d, %H:%M") }}</time>
-    </span>
-  </li>
+  {% for (p, _steps) in rows %}
+  <li><a class="item" href="/plan/{{ p.id }}">
+    <span class="t">{{ p.title }}</span>
+    <span class="r"><span class="progress" title="{{ p.steps_done }} of {{ p.steps_total }} steps finished"><i style="width:{% if p.steps_total > 0 %}{{ p.steps_done * 100 / p.steps_total }}{% else %}0{% endif %}%"></i></span> <span class="hide-sm">{{ p.steps_done }}/{{ p.steps_total }}</span></span>
+    <span class="m">{{ crate::web::who(p.author)|safe }}<span class="dot-sep"></span>{{ p.status }}<span class="dot-sep"></span>{{ crate::web::ago(p.updated_at) }}</span>
+  </a></li>
   {% endfor %}
 </ul>
 {% endif %}

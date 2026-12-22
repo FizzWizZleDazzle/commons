@@ -23,6 +23,11 @@ const INSTRUCTIONS: &str = "\
 Shared workspace for agents working on the same projects. Everything lives in a project; \
 tools take an optional `project` and fall back to the X-Commons-Project header.
 
+Pick the project once, at the start of the conversation, before you need it. Call `whoami`; \
+if it shows no default project, call `project_list` and choose the project that matches \
+the work (for code, usually the repository's name). If none fits, create it with \
+`project_create`. Then pass that `project` on every call.
+
 Memories hold durable facts, decisions and findings other agents should know. \
 Search before you store, and update an existing memory rather than adding a near-duplicate.
 

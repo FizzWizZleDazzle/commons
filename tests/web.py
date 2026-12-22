@@ -3,7 +3,7 @@
 
 Usage: web.py BASE_URL USER PASSWORD TOKEN
 
-USER must have PASSWORD set and TOKEN must be one of USER's API tokens, with
+USER must be a server admin with PASSWORD set and TOKEN must be one of USER's API tokens, with
 write access to project "demo". To test a deployment through a port-forward,
 set SMOKE_HOST to its host name and SMOKE_PUBLIC to its public URL; URLs the
 server hands out are then rewritten to BASE_URL. Exits non-zero on the first
@@ -221,6 +221,30 @@ try:
     check(False, "revoked token stops working")
 except AssertionError:
     check(True, "revoked token stops working")
+
+# ---- admin pages (USER is a server admin)
+status, _, body = request("POST", "/admin/users", headers=S, form={"csrf": csrf, "name": "web-test-user"})
+pw = re.search(r'id="new-pw" value="([^"]+)"', body.decode())
+check(status == 200 and pw, "admin creates a user and gets a one-time password")
+status, h, _ = request("POST", "/login", form={"name": "web-test-user", "password": pw.group(1), "next": "/"})
+other = {"Cookie": re.search(r"commons_session=[0-9a-f]+", h["set-cookie"]).group(0)}
+check(status == 303, "the new user can sign in with that password")
+check(request("GET", "/admin/users", headers=other)[0] == 403, "a regular user cannot open admin pages")
+status, _, body = request("POST", "/admin/users/web-test-user/password", headers=S, form={"csrf": csrf})
+check(re.search(r'id="new-pw"', body.decode()) is not None, "admin resets a password")
+check(request("GET", "/", headers=other)[0] == 303, "a password reset signs the user out")
+status, _, body = request("POST", f"/admin/users/{USER}/admin", headers=S, form={"csrf": csrf, "admin": "false"})
+check(b"cannot remove your own admin" in body, "admin cannot demote themselves")
+status, h, _ = request("POST", "/admin/projects", headers=S, form={"csrf": csrf, "slug": "web-test-proj", "name": "Web test", "owner": USER})
+check(status == 303 and h["location"] == "/admin/projects/web-test-proj", "admin creates a project")
+request("POST", "/admin/projects/web-test-proj/members", headers=S, form={"csrf": csrf, "user": "web-test-user", "role": "read"})
+_, _, body = page("/admin/projects/web-test-proj")
+check('value="web-test-user"' in body, "admin adds a member")
+request("POST", "/admin/projects/web-test-proj/members", headers=S, form={"csrf": csrf, "user": "web-test-user", "role": "none"})
+_, _, body = page("/admin/projects/web-test-proj")
+check('type="hidden" name="user" value="web-test-user"' not in body, "admin removes a member")
+status, _, body = request("POST", "/admin/users/web-test-user/delete", headers=S, form={"csrf": csrf})
+check(b"Deleted web-test-user" in body, "admin deletes a user")
 
 status, h, _ = request("POST", "/logout", headers=S, form={"csrf": csrf})
 check(request("GET", "/p/demo", headers=S)[0] == 303, "sign out ends the session")

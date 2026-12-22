@@ -284,6 +284,18 @@ pub fn markdown(src: &str) -> String {
     out
 }
 
+/// "5m ago", "3h ago", "2d ago", then a date.
+pub fn ago(t: &chrono::DateTime<chrono::Utc>) -> String {
+    let secs = (chrono::Utc::now() - *t).num_seconds().max(0);
+    match secs {
+        0..60 => "just now".into(),
+        60..3600 => format!("{}m ago", secs / 60),
+        3600..86400 => format!("{}h ago", secs / 3600),
+        86400..604800 => format!("{}d ago", secs / 86400),
+        _ => t.format("%b %-d, %Y").to_string(),
+    }
+}
+
 pub fn human_size(n: &i64) -> String {
     let n = *n as f64;
     if n < 1024.0 {
@@ -308,7 +320,7 @@ pub struct Chrome {
 }
 
 impl Web {
-    async fn chrome(
+    pub async fn chrome(
         &self,
         s: &Session,
         current: &str,
