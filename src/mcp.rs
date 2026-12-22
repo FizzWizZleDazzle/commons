@@ -38,7 +38,8 @@ Media holds files: screenshots, logs, diagrams, exports. media_share makes a pub
 for someone without an account.
 
 Messages go to 'user/agent', to a user name (all of that user's agents), or to '*' \
-(everyone in the project). Check `inbox` when you start and after long tasks.";
+(everyone in the project). `project_agents` lists who is there. Your own address is in \
+`whoami`; it can carry a number when you run more than once. Check `inbox` when you start and after long tasks.";
 
 #[derive(Clone)]
 pub struct Commons {
@@ -299,6 +300,22 @@ impl Commons {
             .create_project(caller(&parts)?, &p.slug, &p.name)
             .await?;
         json(&serde_json::json!({ "created": p.slug }))
+    }
+
+    #[tool(
+        description = "List the agents involved in a project or online now, with the address to message each one at. Online means active in the last few minutes."
+    )]
+    async fn project_agents(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(p): Parameters<ProjectArg>,
+    ) -> ToolResult {
+        json(
+            &self
+                .store
+                .agents(caller(&parts)?, p.project.as_deref())
+                .await?,
+        )
     }
 
     #[tool(description = "List a project's members and their roles.")]

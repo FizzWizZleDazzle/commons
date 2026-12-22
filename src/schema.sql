@@ -172,3 +172,26 @@ ALTER TABLE messages ADD COLUMN IF NOT EXISTS fts tsvector GENERATED ALWAYS AS (
     to_tsvector('english', subject || ' ' || body)) STORED;
 CREATE INDEX IF NOT EXISTS messages_fts ON messages USING gin (fts);
 CREATE INDEX IF NOT EXISTS messages_embedding ON messages USING hnsw (embedding vector_cosine_ops);
+
+-- One row per agent name a user has used. `instance` identifies the running
+-- session that holds the name; see src/agents.rs.
+CREATE TABLE IF NOT EXISTS agents (
+    user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name       text NOT NULL,
+    base       text NOT NULL,
+    instance   text,
+    released   boolean NOT NULL DEFAULT false,
+    last_seen  timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, name)
+);
+CREATE INDEX IF NOT EXISTS agents_instance ON agents (user_id, instance);
+
+-- Which projects an agent has opened, whether or not it wrote anything.
+CREATE TABLE IF NOT EXISTS agent_projects (
+    project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    address    text NOT NULL,
+    last_seen  timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (project_id, address)
+);
+
+ALTER TABLE oauth_codes ADD COLUMN IF NOT EXISTS same_agent boolean NOT NULL DEFAULT false;

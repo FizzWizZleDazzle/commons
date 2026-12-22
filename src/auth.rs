@@ -11,6 +11,7 @@ use crate::error::{Error, Result};
 
 pub const PROJECT_HEADER: &str = "x-commons-project";
 pub const AGENT_HEADER: &str = "x-commons-agent";
+pub const INSTANCE_HEADER: &str = "x-commons-instance";
 const TOKEN_PREFIX: &str = "cmn_";
 
 /// The authenticated user and the agent name it speaks as.
@@ -151,6 +152,7 @@ pub async fn require_caller(State(st): State<AuthState>, mut req: Request, next:
         return unauthorized("missing bearer token", &metadata);
     };
     let header_agent = header(headers, AGENT_HEADER).map(str::to_string);
+    let instance = header(headers, INSTANCE_HEADER).map(str::to_string);
     let header_project = header(headers, PROJECT_HEADER).map(str::to_string);
 
     match lookup(&st.pool, token.trim()).await {
@@ -161,6 +163,16 @@ pub async fn require_caller(State(st): State<AuthState>, mut req: Request, next:
             if !valid_name(&agent) {
                 return Error::BadRequest(format!("invalid agent name '{agent}'")).into_response();
             }
+            if instance.as_ref().is_some_and(|i| i.len() > 200) {
+                return Error::BadRequest("instance id is too long".into()).into_response();
+            }
+            let agent =
+                match crate::agents::check_in(&st.pool, t.user_id, &agent, instance.as_deref())
+                    .await
+                {
+                    Ok(name) => name,
+                    Err(e) => return e.into_response(),
+                };
             req.extensions_mut().insert(Caller {
                 user_id: t.user_id,
                 user: t.user,

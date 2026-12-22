@@ -81,6 +81,17 @@ impl Store {
                 )));
             }
         }
+        if caller.agent != crate::agents::DASHBOARD {
+            sqlx::query(
+                "INSERT INTO agent_projects AS a (project_id, address) VALUES ($1, $2)
+                 ON CONFLICT (project_id, address) DO UPDATE SET last_seen = now()
+                 WHERE a.last_seen < now() - interval '1 minute'",
+            )
+            .bind(id)
+            .bind(caller.address())
+            .execute(&self.pool)
+            .await?;
+        }
         Ok(Project { id, slug })
     }
 
@@ -1373,32 +1384,5 @@ impl Store {
             out.entry(id).or_default().push(reader);
         }
         Ok(out)
-    }
-
-    /// Addresses worth offering when writing to a project: its members, and
-    /// every agent of theirs that has written something in it or was named
-    /// when an app was connected.
-    pub async fn addresses(&self, caller: &Caller, slug: &str) -> Result<Vec<String>> {
-        let p = self.project(caller, Some(slug), Role::Read).await?;
-        let rows = sqlx::query_scalar(
-            "WITH names AS (
-                 SELECT u.id, u.name FROM members m JOIN users u ON u.id = m.user_id
-                 WHERE m.project_id = $1
-             ), seen AS (
-                 SELECT author AS a FROM memories WHERE project_id = $1
-                 UNION SELECT author FROM plans WHERE project_id = $1
-                 UNION SELECT author FROM media WHERE project_id = $1
-                 UNION SELECT sender FROM messages WHERE project_id = $1
-                 UNION SELECT n.name || '/' || t.agent FROM tokens t JOIN names n ON n.id = t.user_id
-                       WHERE t.agent IS NOT NULL AND t.revoked_at IS NULL
-             )
-             SELECT name FROM names
-             UNION SELECT a FROM seen WHERE split_part(a, '/', 1) IN (SELECT name FROM names)
-             ORDER BY 1",
-        )
-        .bind(p.id)
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows)
     }
 }

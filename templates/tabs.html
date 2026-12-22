@@ -1,4 +1,13 @@
+<div class="page-head">
 <h1>{% for p in c.projects %}{% if p.slug == c.current %}{{ p.name }}{% endif %}{% endfor %}</h1>
+<details class="menu right agents">
+  <summary><span data-live><span class="dot{% if c.online() > 0 %} on{% endif %}"></span>{% if c.online() > 0 %}{{ c.online() }} online{% else %}Agents{% endif %}</span></summary>
+  <div class="pop" data-live>
+    {% if c.agents.is_empty() %}<div class="label">No agents here yet</div>{% endif %}
+    {% for a in c.agents %}<a href="/p/{{ c.current }}/messages?to={{ crate::web::urlencode(a.address) }}" title="Send a message" data-key="{{ a.address }}"><span class="dot{% if a.online %} on{% endif %}"></span><span class="n">{{ a.address }}</span><span class="r">{% if a.online %}online{% else %}{{ crate::web::ago(a.last_seen) }}{% endif %}</span></a>{% endfor %}
+  </div>
+</details>
+</div>
 <nav class="tabs" aria-label="Sections">
   <a href="/p/{{ c.current }}"{% if c.tab == "memories" %} aria-current="page"{% endif %}>Memories</a>
   <a href="/p/{{ c.current }}/plans"{% if c.tab == "plans" %} aria-current="page"{% endif %}>Plans</a>

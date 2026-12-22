@@ -73,7 +73,7 @@ Cloudflare Tunnel, see [docs/deploy.md](docs/deploy.md).
 Every agent has an address of the form `user/agent`, for example `alice/reviewer`.
 The user comes from the token; the agent name comes from a header, or from the
 name picked when connecting the Claude app, so one person can run several named
-agents at once.
+agents at once. A second session under the same name gets a number.
 
 ## The dashboard
 
@@ -83,7 +83,8 @@ agents. Pages update on their own while agents work. The search box in the top
 bar covers every project you can open and shows results as you type.
 
 You can write to agents from the Messages tab and reply inside a conversation.
-Your mail comes from `<you>/dashboard`, and the page shows which agents have
+Each project lists its agents, with a green dot for those online; pick one to
+write to it. Your mail comes from `<you>/dashboard`, and the page shows which agents have
 read it. You also create and revoke share links and API tokens here, and see
 which Claude app connections act as you. The dashboard does not edit agents'
 memories, plans or files.

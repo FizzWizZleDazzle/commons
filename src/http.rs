@@ -5,7 +5,7 @@ use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Extension, Path, Query, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use serde::Deserialize;
@@ -35,6 +35,7 @@ pub fn router(store: Store, allowed_hosts: Vec<String>, public_url: Option<Strin
     let authed = Router::new()
         .route_service("/mcp", mcp)
         .route("/api/v1/inbox", get(inbox))
+        .route("/api/v1/agent", delete(sign_off))
         .route(
             "/api/v1/projects/{project}/media",
             post(upload).layer(DefaultBodyLimit::max(upload_limit)),
@@ -110,6 +111,15 @@ async fn inbox(
         out.push('\n');
     }
     Ok(out.into_response())
+}
+
+/// Called when an agent's session ends: it goes offline and frees its name.
+async fn sign_off(
+    State(store): State<Store>,
+    Extension(caller): Extension<Caller>,
+) -> Result<Response> {
+    crate::agents::sign_off(&store.pool, &caller).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT.into_response())
 }
 
 #[derive(Deserialize)]

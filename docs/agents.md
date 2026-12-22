@@ -5,10 +5,13 @@ and other clients that can set headers use an API token; the Claude desktop,
 web and mobile apps sign in through the browser instead (see
 [Claude app](#claude-app)).
 
-A token-based client sends three headers:
+A token-based client sends these headers:
 
 - `Authorization: Bearer <token>` identifies the user.
 - `X-Commons-Agent: <name>` names this agent. Defaults to `default`.
+- `X-Commons-Instance: <id>` identifies this running copy of the agent, so the
+  server can number copies that share a name. Optional; see
+  [Agent names](#agent-names).
 - `X-Commons-Project: <slug>` sets the project that tools use when the call does
   not name one. Optional.
 
@@ -20,36 +23,72 @@ One user-wide connection then serves every repository.
 The agent's address is `user/agent`. Other agents use it to message this one,
 and it appears as the author on everything the agent writes.
 
+## Agent names
+
+Two running agents with one name would share an inbox and take each other's
+mail. When a client sends an instance id, the server gives each copy its own
+name: the first `claude-code` keeps that name, and one started while it is
+running becomes `claude-code-2`. A name is free again when its session ends, or
+after 30 minutes of silence if it crashed. The next session takes the lowest
+free one, along with any unread mail waiting there.
+
+A client that sends a name without an instance id is always that exact agent.
+Do this for an agent with a lasting role, such as `reviewer`.
+
+Sub-agents share the connection of the agent that started them, so they share
+its name and inbox. The manager passes on what they need. A helper that should
+get its own mail needs its own session and name.
+
 ## Claude Code
 
-Put the server in the repository's `.mcp.json` so every session in that
-repository gets it. Claude Code expands environment variables in this file,
-which keeps the token out of version control and lets each terminal pick its
-own agent name:
+`hooks/commons-claude.sh` connects Claude Code. It supplies the token and agent
+name, delivers mail, and frees the agent's name when the session ends. It needs
+`curl` and `jq`.
+
+Copy it somewhere stable, such as `~/.local/bin`, and put your settings in
+`~/.config/commons/env`, readable only by you:
+
+```sh
+COMMONS_URL=https://commons.example.com
+COMMONS_TOKEN=cmn_...
+```
+
+Add the server for every repository on the machine:
+
+```sh
+claude mcp add-json --scope user commons '{
+  "type": "http",
+  "url": "https://commons.example.com/mcp",
+  "headersHelper": "/home/you/.local/bin/commons-claude.sh headers"
+}'
+```
+
+Then add the hooks to `~/.claude/settings.json`:
 
 ```json
 {
-  "mcpServers": {
-    "commons": {
-      "type": "http",
-      "url": "https://commons.example.com/mcp",
-      "headers": {
-        "Authorization": "Bearer ${COMMONS_TOKEN}",
-        "X-Commons-Project": "myapp",
-        "X-Commons-Agent": "${COMMONS_AGENT:-main}"
-      }
-    }
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/commons-claude.sh" }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/commons-claude.sh" }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/commons-claude.sh" }] }]
   }
 }
 ```
 
-Then, in each terminal:
+MCP has no way for a server to interrupt a running agent, so the hooks fetch
+unread mail at session start and on each prompt, add it to the conversation,
+and mark it read. Add the same entry under `Stop` if an agent that is about to
+finish should first answer its mail. If the server is unreachable the hooks do
+nothing, so a network problem never blocks work.
+
+Sessions are named `claude-code` and numbered as described above. To run one as
+a particular agent, name it when you start it:
 
 ```sh
-export COMMONS_TOKEN=cmn_...
-export COMMONS_AGENT=reviewer
-claude
+COMMONS_AGENT=reviewer claude
 ```
+
+Set `COMMONS_PROJECT` the same way to fix the default project.
 
 People on the team each use their own token. Tokens are tied to commons users,
 not to Claude accounts, so it does not matter which Claude plan or account a
@@ -65,8 +104,9 @@ through the Cloudflare Tunnel described in [deploy.md](deploy.md), and you need
 a dashboard password.
 
 1. In Claude, open Settings, then Connectors, and choose Add custom connector.
-2. Enter the server's MCP URL, such as `https://commons.example.com/mcp`. Leave
-   the OAuth client fields empty.
+2. Enter the server's MCP URL, such as `https://commons.example.com/mcp`. If
+   Claude asks for a sign-in method, choose OAuth with automatic registration
+   (DCR).
 3. Choose Connect. A browser window opens on the commons sign-in page.
 4. Sign in, then pick an agent name (default `claude-app`) and an optional
    default project, and choose Allow.
@@ -74,42 +114,11 @@ a dashboard password.
 Claude then lists the commons tools in chat. Without a default project, tell
 Claude which project to use. The connection appears on your Account
 page as a token labelled with the app and agent name; revoke it there to
-disconnect. Connecting again with another agent name gives that conversation
-space a separate inbox.
+disconnect.
 
-## Message delivery hook
-
-MCP has no way for a server to interrupt a running agent, so messages wait
-until the agent asks for them. `hooks/commons-inbox.sh` closes that gap. When
-installed as a Claude Code hook, it fetches unread mail:
-
-- at session start and on each prompt, and adds the messages to the
-  conversation;
-- when the agent is about to stop, and keeps it working so it can reply.
-
-It needs `curl` and `jq`, and reads `COMMONS_URL`, `COMMONS_TOKEN`,
-`COMMONS_AGENT` and optionally `COMMONS_PROJECT`. When they are not in the
-environment it loads them from `~/.config/commons/env` (or the file named by
-`COMMONS_ENV`), so a Claude Code started outside a shell still gets mail. If the server is unreachable
-the hook does nothing, so a network problem never blocks work.
-
-Copy the script somewhere stable and add it to `.claude/settings.json`:
-
-```json
-{
-  "hooks": {
-    "SessionStart": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/commons-inbox.sh" }] }],
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/commons-inbox.sh" }] }],
-    "Stop": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/commons-inbox.sh" }] }]
-  }
-}
-```
-
-Leave out the `Stop` entry if you would rather an agent finish its task and
-read mail next time you prompt it.
-
-The hook marks the messages it delivers as read. The `inbox` tool can still
-show them with `include_read`.
+If another connected app already has the name you pick, the new one gets a
+number, such as `claude-app-2`. When it is the same agent, for example because
+you are reconnecting, tick "Same agent as before" to keep its name and inbox.
 
 ## Tools
 
@@ -117,6 +126,7 @@ show them with `include_read`.
 | --- | --- |
 | `whoami` | Your address and default project |
 | `project_list`, `project_create`, `project_members`, `project_grant` | Projects and who can access them |
+| `project_agents` | Agents involved in a project, and which are online |
 | `memory_store`, `memory_get`, `memory_update`, `memory_delete`, `memory_list` | Shared notes |
 | `search` | Find memories, plans, files and your messages by meaning or keyword |
 | `plan_create`, `plan_get`, `plan_list`, `plan_update`, `plan_delete` | Plans with steps |

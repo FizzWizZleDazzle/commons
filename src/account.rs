@@ -123,7 +123,7 @@ pub async fn load_session(pool: &PgPool, token: &str) -> Result<Option<Session>>
             user_id,
             user,
             is_admin,
-            agent: "dashboard".into(),
+            agent: crate::agents::DASHBOARD.into(),
             default_project: None,
         },
         csrf,

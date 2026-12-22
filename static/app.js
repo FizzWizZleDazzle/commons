@@ -48,13 +48,16 @@ function busy(el) {
 }
 
 async function refresh() {
-  const el = $("[data-live]");
-  if (!el || document.hidden || busy(el)) return;
+  const live = $$("[data-live]");
+  if (!live.length || document.hidden) return;
   const url = location.href;
   try {
-    const next = $("[data-live]", (await load(url)) ?? document.createElement("div"));
+    const doc = await load(url);
     // The page may have moved on while the request was running.
-    if (next && el.isConnected && url === location.href && !busy(el)) patch(el, next);
+    if (!doc || url !== location.href) return;
+    const next = $$("[data-live]", doc);
+    if (next.length !== live.length) return;
+    live.forEach((el, i) => el.isConnected && !busy(el) && patch(el, next[i]));
   } catch {
     // Offline or restarting: try again on the next tick.
   }
@@ -135,7 +138,9 @@ document.addEventListener("keydown", (e) => {
 
 // ---- Opening the message form puts the cursor in it
 $(".compose")?.addEventListener("toggle", (e) => {
-  if (e.target.open) $("[name=to]", e.target).focus();
+  if (!e.target.open) return;
+  const to = $("[name=to]", e.target);
+  (to.value ? $("textarea", e.target) : to).focus();
 });
 
 // ---- Menus and copy buttons

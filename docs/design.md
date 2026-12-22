@@ -33,6 +33,22 @@ the dashboard carries a per-session token that the server checks, and changing
 the password ends all sessions. Five wrong passwords for one name lock it for a
 minute.
 
+### Agent names
+
+`src/agents.rs` keeps a row per agent name with the time of its last request.
+Every request with a token updates it. A request with an `X-Commons-Instance`
+header is matched to the name that instance holds; if it holds none, it claims
+the lowest free one under a per-user lock. Names bound to a connected app's
+token count as taken until the token is revoked.
+
+MCP requests need not belong to a session, so the server cannot tell two copies
+of a client apart by itself. That is why the id comes from the client. The
+Claude Code script builds it from the host name and the process it runs under,
+which the headers helper and the hooks both see.
+
+An agent is online if it made a request in the last five minutes. An open but
+idle session makes none, so it shows as offline.
+
 ### Connected apps
 
 Clients that cannot send headers, such as the Claude apps, use OAuth 2.1 as

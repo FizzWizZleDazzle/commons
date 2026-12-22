@@ -157,6 +157,32 @@ check(b"is not a member" in body and b"keep this text" in body, "a bad recipient
 status, _, _ = request("POST", "/p/demo/messages", headers=S, form={"csrf": "bad", "to": "*", "body": "x"})
 check(status == 403, "sending needs a valid form token")
 
+# ---- agent names and presence
+def named(agent, instance=None):
+    h = {"X-Commons-Agent": agent, "X-Commons-Project": "demo"}
+    if instance:
+        h["X-Commons-Instance"] = instance
+    return mcp(TOKEN, "whoami", h)["agent"]
+
+
+def sign_off(agent, instance):
+    return request("DELETE", "/api/v1/agent", headers={"Authorization": f"Bearer {TOKEN}", "X-Commons-Agent": agent, "X-Commons-Instance": instance})[0]
+
+
+bot = "bot" + secrets.token_hex(3)
+check([named(bot, "s1"), named(bot, "s2"), named(bot, "s3")] == [bot, f"{bot}-2", f"{bot}-3"], "sessions sharing a name are numbered")
+check([named(bot, "s1"), named(bot, "s2")] == [bot, f"{bot}-2"], "a session keeps its name")
+check(named(bot) == bot, "without an instance id the name is taken as is")
+check(sign_off(bot, "s2") == 204 and named(bot, "s4") == f"{bot}-2", "a freed number is reused first")
+mcp(TOKEN, "plan_list", {"X-Commons-Agent": bot, "X-Commons-Instance": "s3", "X-Commons-Project": "demo"})
+sign_off(bot, "s3")
+roster = {a["address"]: a["online"] for a in mcp(TOKEN, "project_agents", {"X-Commons-Project": "demo"})}
+check(roster.get(f"{USER}/{bot}-2") is True and roster.get(f"{USER}/{bot}-3") is False, "the roster shows who is online and who took part")
+check(f"{USER}/dashboard" not in roster, "the dashboard is not listed as an agent")
+_, _, body = page("/p/demo")
+check(f"{USER}/{bot}-3" in body and 'class="dot on"' in body, "project pages list the agents")
+check(f'value="{USER}/{bot}"' in page(f"/p/demo/messages?to={USER}/{bot}")[2], "picking an agent addresses a message to it")
+
 # ---- share links through the dashboard
 status, _, _ = request("POST", f"/file/{f['id']}/share", headers=S, form={"csrf": "bad", "expires": ""})
 check(status == 403, "share without a valid form token is refused")
@@ -242,6 +268,17 @@ check(status == 400, "a code cannot be used twice")
 me = mcp(access, "whoami")
 check(me["address"] == f"{USER}/desk" and me["default_project"] == "demo",
       "app token carries the agent name and project chosen at consent")
+
+def connect(**extra):
+    _, h, _ = request("POST", "/authorize", headers=S, form=dict(form, **extra))
+    code = urllib.parse.parse_qs(urllib.parse.urlparse(h["location"]).query)["code"][0]
+    _, _, body = request("POST", "/token", form=dict(tf, code=code, code_verifier=verifier))
+    return mcp(json.loads(body)["access_token"], "whoami")["agent"]
+
+
+check(b'name="same"' in request("GET", auth_path, headers=S)[2], "consent offers to be the same agent")
+check(connect() == "desk-2", "a second app with the same name gets a number")
+check(connect(same="1") == "desk", "unless it is the same agent")
 
 status, h, _ = request("POST", "/authorize", headers=S, form=dict(form, decision="deny"))
 check("error=access_denied" in h["location"], "deny returns access_denied")

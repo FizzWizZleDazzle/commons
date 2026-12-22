@@ -47,6 +47,15 @@ code, .mono { font-family: var(--mono); font-size: 0.86em; }
 .pop a, .pop button { display: block; width: 100%; text-align: left; padding: 7px 10px; border-radius: 6px; font: inherit; color: var(--ink); background: none; border: 0; cursor: pointer; }
 .pop a:hover, .pop button:hover { background: var(--soft); }
 .pop a[aria-current] { font-weight: 600; }
+/* Agents of a project: green when online, grey when not. */
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #c3c8cf; flex: none; }
+.dot.on { background: #22a06b; box-shadow: 0 0 0 3px #dff3ea; }
+.agents > summary { color: var(--muted); font-size: 0.9rem; }
+.agents > summary .dot { margin-right: 8px; }
+.agents .pop { width: 290px; max-width: calc(100vw - 32px); max-height: 60vh; overflow-y: auto; }
+.agents .pop a { display: flex; align-items: center; gap: 10px; }
+.agents .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agents .r { margin-left: auto; color: var(--faint); font-size: 0.82rem; white-space: nowrap; }
 .pop hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
 .pop .label { padding: 6px 10px 4px; font-size: 0.78rem; color: var(--faint); }
 
@@ -179,6 +188,7 @@ a.msg:hover { background: var(--soft); box-shadow: -10px 0 0 var(--soft), 10px 0
 .card { width: min(380px, 100%); display: flex; flex-direction: column; gap: 14px; }
 .card .logo { font-size: 1.3rem; margin-bottom: 8px; }
 .card label { display: flex; flex-direction: column; gap: 6px; font-size: 0.86rem; color: var(--muted); }
+.card label.check { flex-direction: row; align-items: center; color: var(--ink); }
 .card .btn { justify-content: center; }
 .card .hint { font-size: 0.8rem; color: var(--faint); font-weight: 400; }
 

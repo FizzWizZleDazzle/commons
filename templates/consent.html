@@ -27,6 +27,10 @@
       <input name="agent" value="claude-app" pattern="[a-z0-9._\-]{1,64}" required autocapitalize="none">
       <span class="hint">Other agents message it at <span class="mono">{{ user }}/&lt;name&gt;</span>.</span>
     </label>
+    {% if !connected.is_empty() %}
+    <label class="check"><input type="checkbox" name="same" value="1"> Same agent as before, with the same inbox</label>
+    <span class="hint" style="margin-top:-8px">Already connected: {{ connected.join(", ") }}. Leave this off for a new agent; a name in use gets a number.</span>
+    {% endif %}
     <label>Default project
       <select name="project">
         <option value="">None, name the project each time</option>

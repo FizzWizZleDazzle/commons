@@ -12,6 +12,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::account::{self, LoginThrottle, SESSION_COOKIE, SESSION_DAYS, Session, TokenInfo};
+use crate::agents::AgentInfo;
 use crate::auth::create_token;
 use crate::error::Error;
 use crate::store::{
@@ -352,8 +353,16 @@ pub struct Chrome {
     pub projects: Vec<ProjectInfo>,
     pub current: String,
     pub tab: &'static str,
+    /// Agents of the current project, for its header.
+    pub agents: Vec<AgentInfo>,
     /// Text in the search box.
     pub query: String,
+}
+
+impl Chrome {
+    pub fn online(&self) -> usize {
+        self.agents.iter().filter(|a| a.online).count()
+    }
 }
 
 impl Web {
@@ -370,6 +379,11 @@ impl Web {
             projects: self.store.list_projects(&s.caller).await?,
             current: current.to_string(),
             tab,
+            agents: if matches!(tab, "memories" | "plans" | "files" | "messages") {
+                self.store.agents(&s.caller, Some(current)).await?
+            } else {
+                Vec::new()
+            },
             query: String::new(),
         })
     }
@@ -590,6 +604,20 @@ async fn mails(web: &Web, s: &Session, rows: Vec<Message>) -> Result<Vec<Mail>, 
         .collect())
 }
 
+/// Addresses to offer when writing to a project: its members' agents, then
+/// the members themselves.
+async fn addresses(web: &Web, s: &Session, project: &str) -> Result<Vec<String>, PageError> {
+    let members = web.store.members(&s.caller, Some(project)).await?;
+    let agents = web.store.agents(&s.caller, Some(project)).await?;
+    let is_member = |a: &str| members.iter().any(|m| a.split('/').next() == Some(&m.user));
+    Ok(agents
+        .into_iter()
+        .map(|a| a.address)
+        .filter(|a| is_member(a))
+        .chain(members.iter().map(|m| m.user.clone()))
+        .collect())
+}
+
 /// What the message form holds.
 #[derive(Default)]
 struct Draft {
@@ -625,18 +653,29 @@ async fn messages_view(web: &Web, s: &Session, project: &str, draft: Draft) -> P
     Ok(render(&MessagesPage {
         rows: mails(web, s, rows).await?,
         draft,
-        addresses: web.store.addresses(&s.caller, project).await?,
+        addresses: addresses(web, s, project).await?,
         can_write: can_write(web, s, project).await,
         c: web.chrome(s, project, "messages").await?,
     }))
+}
+
+#[derive(Deserialize)]
+struct ComposeQuery {
+    /// Opens the message form addressed to this agent.
+    to: Option<String>,
 }
 
 async fn messages(
     State(web): State<Web>,
     SignedIn(s): SignedIn,
     Path(project): Path<String>,
+    Query(q): Query<ComposeQuery>,
 ) -> PageResult {
-    messages_view(&web, &s, &project, Draft::default()).await
+    let draft = Draft {
+        to: q.to.unwrap_or_default(),
+        ..Draft::default()
+    };
+    messages_view(&web, &s, &project, draft).await
 }
 
 #[derive(Template)]
@@ -676,7 +715,7 @@ async fn message_view(web: &Web, s: &Session, id: Uuid, draft: Option<Draft>) ->
         title,
         rows,
         draft,
-        addresses: web.store.addresses(&s.caller, &project).await?,
+        addresses: addresses(web, s, &project).await?,
         can_write: can_write(web, s, &project).await,
         c: web.chrome(s, &project, "messages").await?,
     }))

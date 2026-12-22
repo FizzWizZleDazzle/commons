@@ -3,7 +3,7 @@
 {% block content %}
 {% include "tabs.html" %}
 {% if can_write %}
-<details class="compose"{% if draft.error.is_some() %} open{% endif %}>
+<details class="compose"{% if draft.error.is_some() || !draft.to.is_empty() %} open{% endif %}>
   <summary class="btn">New message</summary>
   {% include "mail_form.html" %}
 </details>

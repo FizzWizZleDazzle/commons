@@ -179,6 +179,8 @@ struct ConsentPage {
     redirect_host: String,
     q: AuthorizeQuery,
     projects: Vec<ProjectInfo>,
+    /// Agent names of apps the user already connected.
+    connected: Vec<String>,
 }
 
 fn with_params(uri: &str, params: &[(&str, &str)]) -> String {
@@ -236,7 +238,15 @@ async fn authorize_page(
         .and_then(|u| u.host().map(str::to_string))
         .unwrap_or_default();
     let projects = web.store.list_projects(&s.caller).await?;
+    let connected = sqlx::query_scalar(
+        "SELECT DISTINCT agent FROM tokens
+         WHERE user_id = $1 AND agent IS NOT NULL AND revoked_at IS NULL ORDER BY 1",
+    )
+    .bind(s.caller.user_id)
+    .fetch_all(&web.store.pool)
+    .await?;
     let page = ConsentPage {
+        connected,
         user: s.caller.user.clone(),
         csrf: s.csrf.clone(),
         client_name,
@@ -252,6 +262,8 @@ struct ConsentForm {
     csrf: String,
     decision: String,
     agent: String,
+    /// Set when the app is an agent that already exists, not a new one.
+    same: Option<String>,
     project: String,
     response_type: Option<String>,
     client_id: String,
@@ -303,8 +315,8 @@ async fn authorize(
 
     let code = new_token();
     sqlx::query(
-        "INSERT INTO oauth_codes (hash, client_id, user_id, redirect_uri, code_challenge, agent, project, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, now() + interval '10 minutes')",
+        "INSERT INTO oauth_codes (hash, client_id, user_id, redirect_uri, code_challenge, agent, project, same_agent, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + interval '10 minutes')",
     )
     .bind(hash_token(&code))
     .bind(&q.client_id)
@@ -313,6 +325,7 @@ async fn authorize(
     .bind(q.code_challenge.as_deref().unwrap_or(""))
     .bind(&agent)
     .bind(&project)
+    .bind(f.same.is_some())
     .execute(&web.store.pool)
     .await?;
 
@@ -348,10 +361,10 @@ async fn token(State(web): State<Web>, Form(req): Form<TokenRequest>) -> Respons
         );
     };
     // Codes are single use: deleting it here makes a replay fail.
-    type CodeRow = (String, Uuid, String, String, String, Option<String>);
+    type CodeRow = (String, Uuid, String, String, String, Option<String>, bool);
     let row: Result<Option<CodeRow>, _> = sqlx::query_as(
         "DELETE FROM oauth_codes WHERE hash = $1 AND expires_at > now()
-         RETURNING client_id, user_id, redirect_uri, code_challenge, agent, project",
+         RETURNING client_id, user_id, redirect_uri, code_challenge, agent, project, same_agent",
     )
     .bind(hash_token(&code))
     .fetch_optional(&web.store.pool)
@@ -363,7 +376,7 @@ async fn token(State(web): State<Web>, Form(req): Form<TokenRequest>) -> Respons
             "the code is invalid, used or expired",
         )
     };
-    let (client_id, user_id, redirect_uri, challenge, agent, project) = match row {
+    let (client_id, user_id, redirect_uri, challenge, asked, project, same) = match row {
         Ok(Some(r)) => r,
         Ok(None) => return invalid(),
         Err(e) => {
@@ -387,6 +400,24 @@ async fn token(State(web): State<Web>, Form(req): Form<TokenRequest>) -> Respons
     if computed != challenge {
         return invalid();
     }
+
+    // Named only now, so an attempt that was abandoned halfway does not use
+    // up a number.
+    let agent = if same {
+        asked
+    } else {
+        match crate::agents::claim(&web.store.pool, user_id, &asked, None).await {
+            Ok(name) => name,
+            Err(e) => {
+                tracing::error!("naming the agent: {e}");
+                return oauth_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "server_error",
+                    "try again",
+                );
+            }
+        }
+    };
 
     let name: String =
         sqlx::query_scalar("SELECT client_name FROM oauth_clients WHERE client_id = $1")
