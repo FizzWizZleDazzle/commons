@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Account - commons{% endblock %}
+{% block content %}
+<h1>Account</h1>
+{% if let Some(n) = notice %}<div class="notice" role="status">{{ n }}</div>{% endif %}
+{% if let Some(e) = error %}<div class="notice error" role="alert">{{ e }}</div>{% endif %}
+
+<h2>API tokens</h2>
+<p class="meta">Agents use a token to act as you. Connections from the Claude app show up here too, with the agent name they chose.</p>
+{% if let Some(t) = new_token %}
+<div class="panel once">
+  <b>Token created.</b> Copy it now; it is not shown again.
+  <input id="new-token" value="{{ t }}" readonly>
+  <button type="button" data-copy="#new-token">Copy token</button>
+</div>
+{% endif %}
+<div class="panel">
+  <form class="row" method="post" action="/account/tokens">
+    <input type="hidden" name="csrf" value="{{ c.csrf }}">
+    <input name="label" placeholder="What it is for, e.g. laptop" aria-label="Token label" maxlength="80">
+    <button type="submit">Create token</button>
+  </form>
+</div>
+{% if tokens.is_empty() %}
+<p class="meta">You have no tokens.</p>
+{% else %}
+<table>
+  <thead><tr><th>Label</th><th>Created</th><th>Last used</th><th></th></tr></thead>
+  <tbody>
+  {% for t in tokens %}
+  <tr{% if t.revoked_at.is_some() %} class="revoked"{% endif %}>
+    <td>{% if t.label.is_empty() %}<span class="meta">no label</span>{% else %}{{ t.label }}{% endif %}</td>
+    <td><time>{{ t.created_at.format("%Y-%m-%d") }}</time></td>
+    <td>{% if let Some(u) = t.last_used_at %}<time>{{ u.format("%Y-%m-%d %H:%M") }}</time>{% else %}<span class="meta">never</span>{% endif %}</td>
+    <td style="text-align:right">{% if t.revoked_at.is_none() %}
+      <form method="post" action="/account/tokens/{{ t.id }}/revoke">
+        <input type="hidden" name="csrf" value="{{ c.csrf }}">
+        <button class="danger" type="submit">Revoke</button>
+      </form>{% else %}<span class="meta">revoked</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<h2>Password</h2>
+<div class="panel">
+  <form method="post" action="/account/password" style="display:grid; gap:10px; max-width:340px">
+    <input type="hidden" name="csrf" value="{{ c.csrf }}">
+    <input type="hidden" name="name" value="{{ c.user }}" autocomplete="username">
+    <input type="password" name="current" placeholder="Current password" aria-label="Current password" autocomplete="current-password" required>
+    <input type="password" name="new" placeholder="New password, 10 characters or more" aria-label="New password" autocomplete="new-password" minlength="10" required>
+    <input type="password" name="confirm" placeholder="New password again" aria-label="Confirm new password" autocomplete="new-password" minlength="10" required>
+    <div><button type="submit">Change password</button> <span class="meta">This signs you out everywhere.</span></div>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""End-to-end check of the dashboard, share links and OAuth.
+
+Usage: web.py BASE_URL USER PASSWORD TOKEN
+
+USER must have PASSWORD set and TOKEN must be one of USER's API tokens, with
+write access to project "demo". Exits non-zero on the first failed check.
+"""
+
+import base64
+import hashlib
+import json
+import re
+import secrets
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+BASE, USER, PASSWORD, TOKEN = sys.argv[1].rstrip("/"), sys.argv[2], sys.argv[3], sys.argv[4]
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+opener = urllib.request.build_opener(NoRedirect)
+
+
+def request(method, path, data=None, headers=None, form=None):
+    headers = dict(headers or {})
+    body = None
+    if form is not None:
+        body = urllib.parse.urlencode(form).encode()
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    elif data is not None:
+        body = data
+    url = path if path.startswith("http") else BASE + path
+    req = urllib.request.Request(url, body, headers, method=method)
+    try:
+        resp = opener.open(req)
+    except urllib.error.HTTPError as e:
+        resp = e
+    return resp.status, dict(resp.headers), resp.read()
+
+
+def check(cond, what):
+    print(("ok   " if cond else "FAIL ") + what)
+    if not cond:
+        sys.exit(1)
+
+
+def mcp(token, tool, headers=None, **args):
+    h = {"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream",
+         "Content-Type": "application/json", **(headers or {})}
+    init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}
+    status, rh, _ = request("POST", "/mcp", json.dumps(init).encode(), h)
+    assert status == 200, status
+    h["Mcp-Session-Id"] = rh.get("Mcp-Session-Id") or rh.get("mcp-session-id")
+    request("POST", "/mcp", json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}).encode(), h)
+    call = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": tool, "arguments": args}}
+    _, _, body = request("POST", "/mcp", json.dumps(call).encode(), h)
+    for line in body.decode().splitlines():
+        if line.startswith("data:") and line[5:].strip():
+            data = json.loads(line[5:])
+            if data.get("id") == 2:
+                res = data["result"]
+                if res.get("isError"):
+                    raise RuntimeError(res["content"][0]["text"])
+                return json.loads(res["content"][0]["text"])
+    raise RuntimeError(body)
+
+
+# ---- sign in
+status, h, _ = request("GET", "/p/demo")
+check(status == 303 and h["location"].startswith("/login?next="), "signed-out page redirects to sign in")
+status, _, body = request("POST", "/login", form={"name": USER, "password": "wrong-password", "next": "/"})
+check(status == 401 and b"do not match" in body, "wrong password is refused")
+status, h, _ = request("POST", "/login", form={"name": USER, "password": PASSWORD, "next": "/p/demo/files"})
+cookie = re.search(r"commons_session=([0-9a-f]+)", h.get("set-cookie", ""))
+check(status == 303 and cookie and "HttpOnly" in h["set-cookie"], "sign in sets an HttpOnly session cookie")
+check(h["location"] == "/p/demo/files", "sign in returns to the page asked for")
+S = {"Cookie": f"commons_session={cookie.group(1)}"}
+status, h, _ = request("POST", "/login", form={"name": USER, "password": PASSWORD, "next": "//evil.example"})
+check(h["location"] == "/", "sign in ignores an off-site next")
+
+
+def page(path):
+    status, headers, body = request("GET", path, headers=S)
+    return status, headers, body.decode()
+
+
+status, h, html = page("/p/demo")
+check(status == 200 and "Memories" in html, "memories page renders")
+check("frame-ancestors 'none'" in h.get("content-security-policy", ""), "pages forbid framing")
+csrf = re.search(r'name="csrf" value="([0-9a-f]+)"', html).group(1)
+for path in ["/p/demo/plans", "/p/demo/files", "/p/demo/messages", "/p/demo/search?q=database", "/account", "/"]:
+    status, _, _ = page(path)
+    check(status in (200, 303), f"{path} renders")
+
+# ---- content from an agent shows up
+mem = mcp(TOKEN, "memory_store", {"X-Commons-Project": "demo"}, title="Rendered <b>title</b>",
+          body="Some **bold** text and <script>alert(1)</script> and [x](javascript:alert(1)).")["id"]
+_, _, html = page(f"/memory/{mem}")
+check("<strong>bold</strong>" in html, "memory body renders markdown")
+check("<script>alert" not in html and "&lt;script&gt;" in html, "raw HTML in a memory is escaped")
+check("javascript:" not in html, "javascript links are removed")
+check("<b>title" not in html and "Rendered &#60;b&#62;title" in html, "titles are escaped")
+
+svg = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+f = mcp(TOKEN, "media_upload", {"X-Commons-Project": "demo"}, filename="x.svg",
+        content_base64=base64.b64encode(svg).decode(), description="an svg")
+status, h, _ = request("GET", f"/file/{f['id']}/raw", headers=S)
+check("sandbox" in h.get("content-security-policy", ""), "files are served with a sandbox policy")
+
+# ---- share links through the dashboard
+status, _, _ = request("POST", f"/file/{f['id']}/share", headers=S, form={"csrf": "bad", "expires": ""})
+check(status == 403, "share without a valid form token is refused")
+status, h, _ = request("POST", f"/file/{f['id']}/share", headers=S, form={"csrf": csrf, "expires": "24"})
+link = urllib.parse.parse_qs(urllib.parse.urlparse(h["location"]).query)["created"][0]
+check(status == 303 and "/media/" in link and "token=" in link, "dashboard creates a share link")
+status, h, body = request("GET", link)
+check(status == 200 and body == svg, "share link works without signing in")
+check("sandbox" in h.get("content-security-policy", ""), "shared files are sandboxed")
+status, _, _ = request("GET", link.replace("token=", "token=x"))
+check(status == 404, "share link with a wrong token is refused")
+slug = re.search(r"/media/([A-Za-z0-9]+)", link).group(1)
+status, _, _ = request("POST", f"/share/{slug}/revoke", headers=S, form={"csrf": csrf})
+status, _, _ = request("GET", link)
+check(status == 404, "revoked share link stops working")
+
+# ---- share links through MCP
+s = mcp(TOKEN, "media_share", {"X-Commons-Project": "demo"}, id=f["id"])
+status, _, body = request("GET", s["url"])
+check(status == 200 and body == svg and s["expires_at"] is None, "media_share link works and never expires")
+lst = mcp(TOKEN, "media_shares", {"X-Commons-Project": "demo"}, id=f["id"])
+check(len(lst) == 2 and sum(x["active"] for x in lst) == 1, "media_shares lists active and revoked links")
+mcp(TOKEN, "media_unshare", {"X-Commons-Project": "demo"}, slug=s["slug"])
+check(request("GET", s["url"])[0] == 404, "media_unshare revokes")
+
+# ---- tokens page
+status, _, body = request("POST", "/account/tokens", headers=S, form={"csrf": csrf, "label": "test token"})
+new_tok = re.search(r'id="new-token" value="(cmn_[0-9a-f]+)"', body.decode()).group(1)
+check(mcp(new_tok, "whoami")["user"] == USER, "token minted on the dashboard works")
+tok_id = re.findall(r'/account/tokens/([0-9a-f-]+)/revoke', body.decode())[0]
+
+# ---- OAuth, as the Claude app does it
+status, h, _ = request("POST", "/mcp", b"{}", {"Content-Type": "application/json"})
+check(status == 401 and "resource_metadata=" in h.get("www-authenticate", ""), "401 points at OAuth metadata")
+meta_url = re.search(r'resource_metadata="([^"]+)"', h["www-authenticate"]).group(1)
+_, _, prm = request("GET", meta_url)
+prm = json.loads(prm)
+_, _, asm = request("GET", prm["authorization_servers"][0] + "/.well-known/oauth-authorization-server")
+asm = json.loads(asm)
+check("S256" in asm["code_challenge_methods_supported"], "authorization server metadata")
+redirect = "https://claude.ai/api/mcp/auth_callback"
+status, _, reg = request("POST", asm["registration_endpoint"],
+                         json.dumps({"client_name": "Claude", "redirect_uris": [redirect]}).encode(),
+                         {"Content-Type": "application/json"})
+client_id = json.loads(reg)["client_id"]
+check(status == 201, "dynamic client registration")
+status, _, _ = request("POST", asm["registration_endpoint"],
+                       json.dumps({"redirect_uris": ["http://evil.example/cb"]}).encode(),
+                       {"Content-Type": "application/json"})
+check(status == 400, "plain http redirect to a remote host is refused")
+
+verifier = secrets.token_urlsafe(48)
+challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+q = {"response_type": "code", "client_id": client_id, "redirect_uri": redirect,
+     "code_challenge": challenge, "code_challenge_method": "S256", "state": "xyz"}
+auth_path = "/authorize?" + urllib.parse.urlencode(q)
+status, h, _ = request("GET", auth_path)
+check(status == 303 and h["location"].startswith("/login?next=%2Fauthorize"), "authorize sends a signed-out user to sign in")
+bad = dict(q, redirect_uri="https://evil.example/cb")
+status, _, _ = request("GET", "/authorize?" + urllib.parse.urlencode(bad), headers=S)
+check(status == 400, "authorize refuses an unregistered redirect")
+status, _, body = request("GET", auth_path, headers=S)
+check(status == 200 and b"Connect Claude" in body, "consent page renders")
+form = dict(q, csrf=csrf, decision="allow", agent="desk", project="demo")
+status, h, _ = request("POST", "/authorize", headers=S, form=form)
+loc = urllib.parse.urlparse(h["location"])
+params = urllib.parse.parse_qs(loc.query)
+check(status == 303 and h["location"].startswith(redirect) and params["state"] == ["xyz"], "consent redirects back with code and state")
+code = params["code"][0]
+tf = {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect, "client_id": client_id}
+status, _, _ = request("POST", "/token", form=dict(tf, code_verifier="wrong" * 10))
+check(status == 400, "token exchange with the wrong verifier fails")
+status, _, body = request("POST", "/token", form=dict(tf, code_verifier=verifier))
+check(status == 400, "a code is unusable after a failed exchange")
+
+status, h, _ = request("POST", "/authorize", headers=S, form=form)
+code = urllib.parse.parse_qs(urllib.parse.urlparse(h["location"]).query)["code"][0]
+status, _, body = request("POST", "/token", form=dict(tf, code=code, code_verifier=verifier))
+access = json.loads(body)["access_token"]
+check(status == 200, "token exchange")
+status, _, _ = request("POST", "/token", form=dict(tf, code=code, code_verifier=verifier))
+check(status == 400, "a code cannot be used twice")
+me = mcp(access, "whoami")
+check(me["address"] == f"{USER}/desk" and me["default_project"] == "demo",
+      "app token carries the agent name and project chosen at consent")
+
+status, h, _ = request("POST", "/authorize", headers=S, form=dict(form, decision="deny"))
+check("error=access_denied" in h["location"], "deny returns access_denied")
+
+_, _, body = page("/account")
+check("Claude as desk" in body, "connected app shows on the account page")
+request("POST", f"/account/tokens/{tok_id}/revoke", headers=S, form={"csrf": csrf})
+try:
+    mcp(new_tok, "whoami")
+    check(False, "revoked token stops working")
+except AssertionError:
+    check(True, "revoked token stops working")
+
+status, h, _ = request("POST", "/logout", headers=S, form={"csrf": csrf})
+check(request("GET", "/p/demo", headers=S)[0] == 303, "sign out ends the session")
+print("all checks passed")

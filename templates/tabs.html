@@ -1,0 +1,13 @@
+<div class="head">
+  <h1>{% for p in c.projects %}{% if p.slug == c.current %}{{ p.name }}{% endif %}{% endfor %}</h1>
+  <form class="search" method="get" action="/p/{{ c.current }}/search" role="search">
+    <input type="search" name="q" placeholder="Search memories, plans, files" aria-label="Search this project"{% if c.tab == "search" %} autofocus{% endif %}>
+    <button class="quiet" type="submit">Search</button>
+  </form>
+</div>
+<nav class="tabs" aria-label="Sections">
+  <a href="/p/{{ c.current }}"{% if c.tab == "memories" %} aria-current="page"{% endif %}>Memories</a>
+  <a href="/p/{{ c.current }}/plans"{% if c.tab == "plans" %} aria-current="page"{% endif %}>Plans</a>
+  <a href="/p/{{ c.current }}/files"{% if c.tab == "files" %} aria-current="page"{% endif %}>Files</a>
+  <a href="/p/{{ c.current }}/messages"{% if c.tab == "messages" %} aria-current="page"{% endif %}>Messages</a>
+</nav>

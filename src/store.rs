@@ -988,3 +988,193 @@ impl Store {
         Ok(done)
     }
 }
+
+// ---------------------------------------------------------------- shares
+
+#[derive(Serialize, FromRow)]
+pub struct ShareInfo {
+    pub slug: String,
+    pub media_id: Uuid,
+    pub filename: String,
+    pub created_by: String,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<DateTime<Utc>>,
+}
+
+impl ShareInfo {
+    pub fn active(&self) -> bool {
+        self.revoked_at.is_none() && self.expires_at.is_none_or(|t| t > Utc::now())
+    }
+}
+
+/// A new share link. The token is only available here; the database keeps
+/// its hash.
+#[derive(Serialize)]
+pub struct NewShare {
+    pub slug: String,
+    pub token: String,
+    pub path: String,
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+const BASE62: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+fn base62(len: usize) -> String {
+    use rand::RngExt;
+    let mut rng = rand::rng();
+    (0..len)
+        .map(|_| BASE62[rng.random_range(0..BASE62.len())] as char)
+        .collect()
+}
+
+const SHARE_COLUMNS: &str =
+    "s.slug, s.media_id, m.filename, s.created_by, s.created_at, s.expires_at, s.revoked_at
+     FROM shares s JOIN media m ON m.id = s.media_id";
+
+impl Store {
+    /// Creates a public link to one file. `expires_in_hours` of `None` means
+    /// the link works until revoked.
+    pub async fn share_media(
+        &self,
+        caller: &Caller,
+        media_id: Uuid,
+        expires_in_hours: Option<i64>,
+    ) -> Result<NewShare> {
+        if let Some(h) = expires_in_hours
+            && !(1..=24 * 366).contains(&h)
+        {
+            return Err(Error::BadRequest(
+                "expires_in_hours must be between 1 and 8784".into(),
+            ));
+        }
+        let info = self.media_info(caller, media_id).await?;
+        self.project(caller, Some(&info.project), Role::Write)
+            .await?;
+        let slug = base62(10);
+        let token = base62(32);
+        let expires_at: Option<DateTime<Utc>> = sqlx::query_scalar(
+            "INSERT INTO shares (id, slug, token_hash, media_id, created_by, expires_at)
+             VALUES ($1, $2, $3, $4, $5, now() + make_interval(hours => $6))
+             RETURNING expires_at",
+        )
+        .bind(Uuid::new_v4())
+        .bind(&slug)
+        .bind(crate::auth::hash_token(&token))
+        .bind(media_id)
+        .bind(caller.address())
+        .bind(expires_in_hours.map(|h| h as i32))
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(NewShare {
+            path: format!("/media/{slug}?token={token}"),
+            slug,
+            token,
+            expires_at,
+        })
+    }
+
+    /// Share links for one file, or for a whole project when `media_id` is
+    /// `None`.
+    pub async fn list_shares(
+        &self,
+        caller: &Caller,
+        slug: Option<&str>,
+        media_id: Option<Uuid>,
+    ) -> Result<Vec<ShareInfo>> {
+        let project_id = match media_id {
+            Some(id) => {
+                let info = self.media_info(caller, id).await?;
+                self.project(caller, Some(&info.project), Role::Read)
+                    .await?
+                    .id
+            }
+            None => self.project(caller, slug, Role::Read).await?.id,
+        };
+        let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT {SHARE_COLUMNS}
+             WHERE m.project_id = $1 AND ($2::uuid IS NULL OR s.media_id = $2)
+             ORDER BY s.created_at DESC"
+        )))
+        .bind(project_id)
+        .bind(media_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    pub async fn revoke_share(&self, caller: &Caller, share_slug: &str) -> Result<Uuid> {
+        let media_id: Uuid = sqlx::query_scalar("SELECT media_id FROM shares WHERE slug = $1")
+            .bind(share_slug)
+            .fetch_optional(&self.pool)
+            .await?
+            .ok_or_else(|| Error::NotFound(format!("share '{share_slug}' not found")))?;
+        let info = self.media_info(caller, media_id).await?;
+        self.project(caller, Some(&info.project), Role::Write)
+            .await?;
+        sqlx::query("UPDATE shares SET revoked_at = now() WHERE slug = $1 AND revoked_at IS NULL")
+            .bind(share_slug)
+            .execute(&self.pool)
+            .await?;
+        Ok(media_id)
+    }
+
+    /// Opens a share link. Every failure looks the same to the requester.
+    pub async fn open_share(&self, share_slug: &str, token: &str) -> Result<(MediaInfo, Vec<u8>)> {
+        use subtle::ConstantTimeEq;
+        let not_found = || Error::NotFound("this link does not exist or has expired".into());
+        let row: Option<(Vec<u8>, Uuid)> = sqlx::query_as(
+            "SELECT token_hash, media_id FROM shares
+             WHERE slug = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())",
+        )
+        .bind(share_slug)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some((hash, media_id)) = row else {
+            return Err(not_found());
+        };
+        if !bool::from(hash.ct_eq(&crate::auth::hash_token(token))) {
+            return Err(not_found());
+        }
+        let info: MediaInfo = sqlx::query_as(
+            "SELECT m.id, p.slug AS project, m.author, m.filename, m.mime, m.size, m.sha256,
+                    m.description, m.created_at
+             FROM media m JOIN projects p ON p.id = m.project_id WHERE m.id = $1",
+        )
+        .bind(media_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or_else(not_found)?;
+        let bytes = tokio::fs::read(self.media_path(media_id)).await?;
+        Ok((info, bytes))
+    }
+
+    /// Messages a person can see in a project: those addressed to them, to
+    /// any of their agents, or to everyone, and those their agents sent.
+    /// Does not change read state, which belongs to the agents.
+    pub async fn user_messages(
+        &self,
+        caller: &Caller,
+        slug: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<Message>> {
+        let p = self.project(caller, slug, Role::Read).await?;
+        let prefix = format!("{}/", caller.user);
+        let rows = sqlx::query_as(
+            "SELECT m.id, p.slug AS project, m.sender, m.recipient, m.subject, m.body,
+                    m.reply_to, m.created_at
+             FROM messages m JOIN projects p ON p.id = m.project_id
+             WHERE m.project_id = $1
+               AND (m.recipient IN ('*', $2) OR starts_with(m.recipient, $3)
+                    OR starts_with(m.sender, $3))
+             ORDER BY m.created_at DESC LIMIT $4",
+        )
+        .bind(p.id)
+        .bind(&caller.user)
+        .bind(&prefix)
+        .bind(limit.clamp(1, 500))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+}

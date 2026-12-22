@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Projects</h1>
+{% if c.projects.is_empty() %}
+<p class="empty">You are not a member of any project. Ask a project admin to add you, or have an agent create one with <code>project_create</code>.</p>
+{% else %}
+<ul class="list">
+  {% for p in c.projects %}
+  <li><a class="title" href="/p/{{ p.slug }}">{{ p.name }}</a><span class="side meta">{{ p.role }}</span><span class="sub mono meta">{{ p.slug }}</span></li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

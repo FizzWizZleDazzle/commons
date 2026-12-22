@@ -11,12 +11,12 @@ use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, Stream
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::auth::{Caller, require_caller};
+use crate::auth::{AuthState, Caller, require_caller};
 use crate::error::Result;
 use crate::mcp::Commons;
 use crate::store::Store;
 
-pub fn router(store: Store, allowed_hosts: Vec<String>) -> Router {
+pub fn router(store: Store, allowed_hosts: Vec<String>, public_url: Option<String>) -> Router {
     let mut config = StreamableHttpServerConfig::default();
     config = if allowed_hosts.is_empty() {
         config.disable_allowed_hosts()
@@ -24,8 +24,9 @@ pub fn router(store: Store, allowed_hosts: Vec<String>) -> Router {
         config.with_allowed_hosts(allowed_hosts)
     };
     let mcp_store = store.clone();
+    let mcp_url = public_url.clone();
     let mcp = StreamableHttpService::new(
-        move || Ok(Commons::new(mcp_store.clone())),
+        move || Ok(Commons::new(mcp_store.clone(), mcp_url.clone())),
         Arc::new(LocalSessionManager::default()),
         config,
     );
@@ -40,14 +41,24 @@ pub fn router(store: Store, allowed_hosts: Vec<String>) -> Router {
         )
         .route("/api/v1/media/{id}", get(download))
         .layer(axum::middleware::from_fn_with_state(
-            store.pool.clone(),
+            AuthState {
+                pool: store.pool.clone(),
+                public_url: public_url.clone(),
+            },
             require_caller,
         ))
-        .with_state(store);
+        .with_state(store.clone());
 
+    let web = crate::web::Web {
+        store,
+        throttle: Default::default(),
+        public_url,
+    };
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .merge(authed)
+        .merge(crate::oauth::router(web.clone()))
+        .merge(crate::web::router(web))
         .layer(tower_http::trace::TraceLayer::new_for_http())
 }
 
@@ -138,16 +149,5 @@ async fn download(
     Path(id): Path<Uuid>,
 ) -> Result<Response> {
     let (info, bytes) = store.read_media(&caller, id).await?;
-    let disposition = format!(
-        "inline; filename=\"{}\"",
-        info.filename.replace(['"', '\r', '\n'], "_")
-    );
-    Ok((
-        [
-            (header::CONTENT_TYPE, info.mime),
-            (header::CONTENT_DISPOSITION, disposition),
-        ],
-        bytes,
-    )
-        .into_response())
+    Ok((crate::web::file_headers(&info, false), bytes).into_response())
 }

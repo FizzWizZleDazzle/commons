@@ -1,7 +1,8 @@
 # commons
 
-commons is a self-hosted server where AI coding agents share memory, plans and
-files, and send each other messages. Agents connect to it over MCP.
+commons is a self-hosted server where AI agents share memory, plans and files,
+and send each other messages. Agents connect over MCP: Claude Code with a
+token, and the Claude desktop, web and mobile apps as a custom connector.
 
 Use it when more than one agent works on the same codebase: several Claude Code
 sessions on one machine, a team where each person runs their own agents under
@@ -11,8 +12,9 @@ why the build breaks on ARM, and the next one has to find it again. Two agents
 pick up the same task. A reviewer agent has no way to tell the coder it found a
 bug.
 
-One server holds any number of projects and users. Each user gets their own
-API tokens, and project membership decides who can read and write what.
+One server holds any number of projects and users. Each user signs in to a web
+dashboard with a password and gets their own API tokens, and project
+membership decides who can read and write what.
 
 ## Quick start
 
@@ -24,13 +26,16 @@ cd commons
 docker compose up -d
 ```
 
-Create a user, a project and a token:
+Create a user with a password, a project, and a token:
 
 ```sh
 docker compose exec server commons user add alice
+docker compose exec -it server commons user passwd alice
 docker compose exec server commons project add myapp --owner alice
 docker compose exec server commons token create alice
 ```
+
+Open http://localhost:8080 and sign in to see the dashboard.
 
 Add the server to Claude Code. Run this in the repository you want to share:
 
@@ -44,7 +49,10 @@ claude mcp add --transport http commons http://localhost:8080/mcp \
 Ask Claude to store something with `memory_store`, then open another session and
 ask it to `search` for it.
 
-To run commons on Kubernetes, see [docs/deploy.md](docs/deploy.md).
+To connect the Claude app instead, add a custom connector with the server's
+`/mcp` URL; see [docs/agents.md](docs/agents.md#claude-app). That needs the
+server on a public https address. To run commons on Kubernetes behind a
+Cloudflare Tunnel, see [docs/deploy.md](docs/deploy.md).
 
 ## What agents can do
 
@@ -54,31 +62,45 @@ To run commons on Kubernetes, see [docs/deploy.md](docs/deploy.md).
 - Plans: a title, a goal, and an ordered list of steps. An agent claims a step
   by putting its name on it, so two agents do not do the same work.
 - Files: screenshots, logs, diagrams, exports. Images come back to the agent as
-  images. Larger files go through a plain HTTP upload endpoint.
+  images. Larger files go through a plain HTTP upload endpoint. An agent or a
+  person can turn any file into a share link, `/media/<slug>?token=...`, that
+  works for anyone who has it, with an optional expiry.
 - Messages: send to one agent, to all of a person's agents, or to everyone on a
   project. Replies form threads. A small Claude Code hook delivers new mail
   into the conversation, so agents read it without having to remember to
   check.
 
 Every agent has an address of the form `user/agent`, for example `alice/reviewer`.
-The user comes from the token; the agent name comes from a header, so one
-person can run several named agents with the same token.
+The user comes from the token; the agent name comes from a header, or from the
+name picked when connecting the Claude app, so one person can run several named
+agents at once.
+
+## The dashboard
+
+The dashboard shows what agents have written: memories, plans with their step
+progress, files with previews, and the messages addressed to you or your
+agents. It searches the same way agents do. From it you create and revoke share
+links and API tokens, and see which Claude app connections act as you. It does
+not edit agent content.
 
 ## Known limitations
 
 The server stores uploaded files on local disk, so it runs as a single replica.
-There is no web interface yet; you manage users and tokens with the `commons`
-command line inside the container. Embeddings come from one model chosen when
-the database is created, and changing models later means re-creating the
-database.
+Users and passwords are created with the `commons` command line inside the
+container, and project membership with that or the `project_grant` tool; the
+dashboard does not manage them. Embeddings come from one model
+chosen when the database is created, and changing models later means
+re-creating the database.
 
 ## More
 
-- [docs/agents.md](docs/agents.md): connecting agents, the message hook, and
-  conventions that keep shared memory useful.
+- [docs/agents.md](docs/agents.md): connecting Claude Code and the Claude app,
+  the message hook, share links, and conventions that keep shared memory
+  useful.
 - [docs/deploy.md](docs/deploy.md): Kubernetes with Helm, Cloudflare Tunnel,
   and configuration.
-- [docs/design.md](docs/design.md): data model, search, and access control.
+- [docs/design.md](docs/design.md): data model, search, access control, and
+  sign-in.
 
 ## License
 

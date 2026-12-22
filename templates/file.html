@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}{{ f.filename }} - commons{% endblock %}
+{% block content %}
+<p class="meta"><a href="/p/{{ c.current }}/files">Files</a></p>
+<h1>{{ f.filename }}</h1>
+<div class="detail-meta">
+  {{ crate::web::who(f.author)|safe }}
+  <span class="meta mono">{{ f.mime }}, {{ crate::web::human_size(f.size) }}</span>
+  <time datetime="{{ f.created_at.to_rfc3339() }}">{{ f.created_at.format("%Y-%m-%d %H:%M UTC") }}</time>
+  <a href="/file/{{ f.id }}/raw?download=1">Download</a>
+</div>
+{% if !f.description.is_empty() %}<p class="prose">{{ f.description }}</p>{% endif %}
+{% if f.mime.starts_with("image/") %}
+<div class="preview image"><img src="/file/{{ f.id }}/raw" alt="{{ f.description }}"></div>
+{% else if let Some(t) = text %}
+<div class="preview"><pre>{{ t }}</pre></div>
+{% endif %}
+
+<h2>Share links</h2>
+{% if let Some(link) = new_link %}
+<div class="panel once">
+  <b>Link created.</b> Anyone with this link can download the file. Copy it now; it is not shown again.
+  <input id="new-link" value="{{ link }}" readonly>
+  <button type="button" data-copy="#new-link">Copy link</button>
+</div>
+{% endif %}
+{% if can_write %}
+<div class="panel">
+  <form class="row" method="post" action="/file/{{ f.id }}/share">
+    <input type="hidden" name="csrf" value="{{ c.csrf }}">
+    <label for="expires">Link works for</label>
+    <select id="expires" name="expires">
+      <option value="">until revoked</option>
+      <option value="1">1 hour</option>
+      <option value="24">1 day</option>
+      <option value="168">7 days</option>
+      <option value="720">30 days</option>
+    </select>
+    <button type="submit">Create share link</button>
+  </form>
+</div>
+{% endif %}
+{% if shares.is_empty() %}
+<p class="meta">This file has not been shared.</p>
+{% else %}
+<table>
+  <thead><tr><th>Link</th><th>Created by</th><th>Expires</th><th></th></tr></thead>
+  <tbody>
+  {% for s in shares %}
+  <tr{% if !s.active() %} class="revoked"{% endif %}>
+    <td class="mono">/media/{{ s.slug }}</td>
+    <td>{{ crate::web::who(s.created_by)|safe }}</td>
+    <td>{% if let Some(r) = s.revoked_at %}revoked {{ r.format("%b %d") }}{% else if let Some(e) = s.expires_at %}{{ e.format("%Y-%m-%d %H:%M") }}{% else %}never{% endif %}</td>
+    <td style="text-align:right">{% if s.active() && can_write %}
+      <form method="post" action="/share/{{ s.slug }}/revoke">
+        <input type="hidden" name="csrf" value="{{ c.csrf }}">
+        <button class="danger" type="submit">Revoke</button>
+      </form>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+<p class="meta id">{{ f.id }}</p>
+{% endblock %}

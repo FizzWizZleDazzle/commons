@@ -3,6 +3,11 @@ image:
   tag: ""          # defaults to the chart appVersion
   pullPolicy: IfNotPresent
 
+# Public base URL, such as https://commons.example.com. Share links and the
+# OAuth sign-in for connected apps use it. Leave empty to build it from each
+# request's Host header.
+publicUrl: ""
+
 # Host names the MCP endpoint answers to. Put your public host name here.
 # Requests with any other Host header are rejected.
 allowedHosts:

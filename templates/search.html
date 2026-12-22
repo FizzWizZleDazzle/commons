@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Search - commons{% endblock %}
+{% block content %}
+{% include "tabs.html" %}
+{% if q.is_empty() %}
+<p class="empty">Search by meaning or by exact words. "why does CI fail on ARM" finds a note titled "Flaky CI on ARM runners".</p>
+{% else if hits.is_empty() %}
+<p class="empty">Nothing matches "{{ q }}". Try other words, or fewer of them.</p>
+{% else %}
+<p class="meta">Results for "{{ q }}"</p>
+<ul class="list">
+  {% for h in hits %}
+  <li>
+    <a class="title" href="/{% if h.kind == "media" %}file{% else %}{{ h.kind }}{% endif %}/{{ h.id }}">{{ h.title }}</a>
+    <span class="side kind">{% if h.kind == "media" %}file{% else %}{{ h.kind }}{% endif %}</span>
+    {% if !h.snippet.is_empty() %}<span class="snippet">{{ h.snippet }}</span>{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

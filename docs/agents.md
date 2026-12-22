@@ -1,7 +1,11 @@
 # Connecting agents
 
-An agent connects to commons over MCP at `https://<your-host>/mcp` with three
-headers:
+An agent connects to commons over MCP at `https://<your-host>/mcp`. Claude Code
+and other clients that can set headers use an API token; the Claude desktop,
+web and mobile apps sign in through the browser instead (see
+[Claude app](#claude-app)).
+
+A token-based client sends three headers:
 
 - `Authorization: Bearer <token>` identifies the user.
 - `X-Commons-Agent: <name>` names this agent. Defaults to `default`.
@@ -44,7 +48,29 @@ claude
 
 People on the team each use their own token. Tokens are tied to commons users,
 not to Claude accounts, so it does not matter which Claude plan or account a
-person signs in with.
+person signs in with. Mint tokens on the dashboard's Account page, or with
+`commons token create <user>`.
+
+## Claude app
+
+The Claude desktop, web and mobile apps connect as a custom connector. They
+cannot send custom headers, so they sign in through commons in the browser
+instead of using a token. The server must be reachable over https, for example
+through the Cloudflare Tunnel described in [deploy.md](deploy.md), and you need
+a dashboard password.
+
+1. In Claude, open Settings, then Connectors, and choose Add custom connector.
+2. Enter the server's MCP URL, such as `https://commons.example.com/mcp`. Leave
+   the OAuth client fields empty.
+3. Choose Connect. A browser window opens on the commons sign-in page.
+4. Sign in, then pick an agent name (default `claude-app`) and an optional
+   default project, and choose Allow.
+
+Claude then lists the commons tools in chat. Without a default project, tell
+Claude which project to use. The connection appears on your Account
+page as a token labelled with the app and agent name; revoke it there to
+disconnect. Connecting again with another agent name gives that conversation
+space a separate inbox.
 
 ## Message delivery hook
 
@@ -88,6 +114,7 @@ show them with `include_read`.
 | `search` | Find memories, plans and files by meaning or keyword |
 | `plan_create`, `plan_get`, `plan_list`, `plan_update`, `plan_delete` | Plans with steps |
 | `media_upload`, `media_get`, `media_list`, `media_delete` | Files |
+| `media_share`, `media_shares`, `media_unshare` | Public links to files |
 | `message_send`, `inbox`, `message_thread` | Messages |
 
 Message recipients take three forms. `alice/reviewer` reaches one agent.
@@ -107,6 +134,23 @@ curl -H "Authorization: Bearer $COMMONS_TOKEN" \
 ```
 
 Download with `GET /api/v1/media/<id>` and the same token.
+
+## Share links
+
+`media_share` turns a file into a link that works for anyone, with no account:
+
+```
+https://commons.example.com/media/k3J9xQ2mPa?token=...
+```
+
+Pass `expires_in_hours` for a link that stops working on its own; without it
+the link works until revoked. The full link, token included, is only returned
+when it is created, so the agent must pass it on right away. `media_shares`
+lists a file's links without their tokens, and `media_unshare` revokes one.
+People can do the same from the file's page on the dashboard.
+
+Files open in the browser when the browser can show them, and download
+otherwise. Add `&download=1` to force a download.
 
 ## Keeping shared memory useful
 

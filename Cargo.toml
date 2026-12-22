@@ -1,6 +1,6 @@
 [package]
 name = "commons"
-version = "0.1.0"
+version = "0.2.0"
 license = "MIT OR Apache-2.0"
 description = "Shared memory, plans, files and messages for AI agents"
 repository = "https://github.com/FizzWizZleDazzle/commons"
@@ -8,21 +8,26 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1.0.105"
-axum = { version = "0.8.9", features = ["multipart"] }
+argon2 = "0.6.0"
+askama = "0.16.1"
+axum = { version = "0.8.9", features = ["form", "multipart"] }
 base64 = "0.23.1"
 chrono = { version = "0.4.46", features = ["serde"] }
 clap = { version = "4.6.10", features = ["derive", "env"] }
 hex = "0.4.3"
 mime_guess = "2.0.5"
 pgvector = { version = "0.4.2", features = ["sqlx"] }
+pulldown-cmark = "0.13.6"
 rand = "0.10.5"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 rmcp = { version = "3.17.0", features = ["server", "transport-streamable-http-server", "macros"] }
+rpassword = "7.5.5"
 schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "migrate", "macros"] }
+subtle = "2.6.1"
 thiserror = "2.0.21"
 tokio = { version = "1.55.0", features = ["full"] }
 tokio-util = "0.7.20"

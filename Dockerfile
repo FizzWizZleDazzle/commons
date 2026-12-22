@@ -3,6 +3,8 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir src && echo 'fn main() {}' > src/main.rs && cargo build --release --locked && rm -rf src
 COPY src ./src
+COPY templates ./templates
+COPY static ./static
 RUN touch src/main.rs && cargo build --release --locked
 
 FROM debian:bookworm-slim

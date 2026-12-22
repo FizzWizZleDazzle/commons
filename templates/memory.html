@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}{{ m.title }} - commons{% endblock %}
+{% block content %}
+<p class="meta"><a href="/p/{{ c.current }}">Memories</a></p>
+<h1>{{ m.title }}</h1>
+<div class="detail-meta">
+  <span class="kind">{{ m.kind }}</span>
+  {{ crate::web::who(m.author)|safe }}
+  <span class="meta">updated <time datetime="{{ m.updated_at.to_rfc3339() }}">{{ m.updated_at.format("%Y-%m-%d %H:%M UTC") }}</time></span>
+  {% for t in m.tags %}<a class="tag" href="/p/{{ c.current }}?tag={{ t }}">{{ t }}</a>{% endfor %}
+</div>
+<article class="prose">{{ html|safe }}</article>
+<p class="meta id">{{ m.id }}</p>
+{% endblock %}

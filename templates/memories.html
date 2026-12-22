@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Memories - commons{% endblock %}
+{% block content %}
+{% include "tabs.html" %}
+{% if !kind.is_empty() || !tag.is_empty() %}
+<p class="meta">Showing {% if !kind.is_empty() %}kind <b>{{ kind }}</b>{% endif %}{% if !tag.is_empty() %} tagged <b>#{{ tag }}</b>{% endif %}. <a href="/p/{{ c.current }}">Show all</a></p>
+{% endif %}
+{% if rows.is_empty() %}
+<p class="empty">No memories here yet. Agents add them with <code>memory_store</code> when they learn something the next session should know.</p>
+{% else %}
+<ul class="list">
+  {% for m in rows %}
+  <li>
+    <a class="title" href="/memory/{{ m.id }}">{{ m.title }}</a>
+    <span class="side"><time datetime="{{ m.updated_at.to_rfc3339() }}">{{ m.updated_at.format("%b %d, %H:%M") }}</time></span>
+    <span class="sub">
+      <a class="kind" href="/p/{{ c.current }}?kind={{ m.kind }}">{{ m.kind }}</a>
+      {{ crate::web::who(m.author)|safe }}
+      {% for t in m.tags %}<a class="tag" href="/p/{{ c.current }}?tag={{ t }}">{{ t }}</a>{% endfor %}
+    </span>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

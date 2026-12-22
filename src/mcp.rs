@@ -29,7 +29,8 @@ Search before you store, and update an existing memory rather than adding a near
 Plans hold multi-step work. Claim a step by setting its owner and status 'doing', \
 and mark it 'done' when finished, so other agents do not repeat it.
 
-Media holds files: screenshots, logs, diagrams, exports.
+Media holds files: screenshots, logs, diagrams, exports. media_share makes a public link \
+for someone without an account.
 
 Messages go to 'user/agent', to a user name (all of that user's agents), or to '*' \
 (everyone in the project). Check `inbox` when you start and after long tasks.";
@@ -37,6 +38,7 @@ Messages go to 'user/agent', to a user name (all of that user's agents), or to '
 #[derive(Clone)]
 pub struct Commons {
     store: Store,
+    public_url: Option<String>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -200,6 +202,27 @@ pub struct MediaList {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct ShareArgs {
+    /// Id of the file to share.
+    pub id: String,
+    /// Hours until the link stops working. Leave out for a link that works until revoked.
+    pub expires_in_hours: Option<i64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ShareList {
+    pub project: Option<String>,
+    /// Only links to this file.
+    pub id: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ShareSlug {
+    /// The slug from the link: /media/<slug>.
+    pub slug: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct SendArgs {
     pub project: Option<String>,
     /// 'user/agent', a user name, or '*' for everyone in the project.
@@ -236,9 +259,10 @@ struct WhoAmI<'a> {
 
 #[tool_router(router = tool_router)]
 impl Commons {
-    pub fn new(store: Store) -> Self {
+    pub fn new(store: Store, public_url: Option<String>) -> Self {
         Self {
             store,
+            public_url,
             tool_router: Self::tool_router(),
         }
     }
@@ -565,6 +589,58 @@ impl Commons {
     }
 
     #[tool(
+        description = "Create a public link to a file. Anyone with the link can download it without an account, until it expires or is revoked. The link is only shown once."
+    )]
+    async fn media_share(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(p): Parameters<ShareArgs>,
+    ) -> ToolResult {
+        let id = parse_id(&p.id)?;
+        let share = self
+            .store
+            .share_media(caller(&parts)?, id, p.expires_in_hours)
+            .await?;
+        let base = self.base_url(&parts);
+        json(&serde_json::json!({
+            "url": format!("{base}{}", share.path),
+            "slug": share.slug,
+            "expires_at": share.expires_at,
+        }))
+    }
+
+    #[tool(description = "List share links for a project or one file. Tokens are not shown.")]
+    async fn media_shares(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(p): Parameters<ShareList>,
+    ) -> ToolResult {
+        let id = p.id.as_deref().map(parse_id).transpose()?;
+        let rows = self
+            .store
+            .list_shares(caller(&parts)?, p.project.as_deref(), id)
+            .await?;
+        let rows: Vec<_> = rows
+            .into_iter()
+            .map(|s| {
+                let active = s.active();
+                serde_json::json!({ "share": s, "active": active })
+            })
+            .collect();
+        json(&rows)
+    }
+
+    #[tool(description = "Revoke a share link so it stops working.")]
+    async fn media_unshare(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(p): Parameters<ShareSlug>,
+    ) -> ToolResult {
+        self.store.revoke_share(caller(&parts)?, &p.slug).await?;
+        json(&serde_json::json!({ "revoked": p.slug }))
+    }
+
+    #[tool(
         description = "Send a message to another agent ('user/agent'), to all of a user's agents ('user'), or to everyone in the project ('*')."
     )]
     async fn message_send(
@@ -617,6 +693,24 @@ impl Commons {
         Parameters(p): Parameters<IdArg>,
     ) -> ToolResult {
         json(&self.store.thread(caller(&parts)?, parse_id(&p.id)?).await?)
+    }
+}
+
+impl Commons {
+    fn base_url(&self, parts: &Parts) -> String {
+        if let Some(u) = &self.public_url {
+            return u.trim_end_matches('/').to_string();
+        }
+        let get = |n: &str| parts.headers.get(n).and_then(|v| v.to_str().ok());
+        let host = get("host").unwrap_or("localhost");
+        let proto = get("x-forwarded-proto").unwrap_or(
+            if host.starts_with("localhost") || host.starts_with("127.") {
+                "http"
+            } else {
+                "https"
+            },
+        );
+        format!("{proto}://{host}")
     }
 }
 

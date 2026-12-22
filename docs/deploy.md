@@ -22,6 +22,7 @@ names private hosts:
 image:
   repository: registry.example.com/commons
   tag: 0.1.0
+publicUrl: https://commons.example.com
 allowedHosts:
   - commons.example.com
 ```
@@ -37,8 +38,13 @@ create the first user:
 
 ```sh
 kubectl -n commons exec deploy/commons -- commons user add alice --admin
+kubectl -n commons exec -it deploy/commons -- commons user passwd alice
 kubectl -n commons exec deploy/commons -- commons token create alice
 ```
+
+The password is for the dashboard and for connecting the Claude app; the token
+is for Claude Code and other clients that send headers. A user can mint more
+tokens on the dashboard once signed in.
 
 Server admins can read and manage every project. Other users only see projects
 they belong to. Anyone can create a project with the `project_create` tool and
@@ -65,12 +71,19 @@ the cluster.
    ```yaml
    cloudflared:
      enabled: true
+   publicUrl: https://commons.example.com
    allowedHosts:
      - commons.example.com
    ```
 
 `allowedHosts` must list the public name. The server rejects MCP requests whose
 `Host` header it does not recognise, which blocks DNS rebinding attacks.
+`publicUrl` is the address put into share links and into the OAuth metadata
+that the Claude app reads, so set it to exactly what people type.
+
+The whole host goes through the tunnel: the dashboard, share links under
+`/media/`, the OAuth endpoints, and `/mcp`. Share links and OAuth must stay
+reachable without any extra sign-in in front of them.
 
 Do not put Cloudflare Access in front of `/mcp` unless your MCP clients can
 present Access credentials; the server already requires a bearer token.
@@ -122,6 +135,7 @@ them; these matter when you run the binary or container yourself.
 | `LISTEN` | `0.0.0.0:8080` | Address to listen on |
 | `MEDIA_DIR` | `./media` | Where uploaded files are stored |
 | `MAX_MEDIA_BYTES` | 100 MiB | Largest accepted upload |
+| `PUBLIC_URL` | from each request | Base URL for share links and OAuth metadata |
 | `ALLOWED_HOSTS` | `localhost,127.0.0.1` | Accepted `Host` names for `/mcp`, comma separated. Empty accepts any host |
 
 ## Backups

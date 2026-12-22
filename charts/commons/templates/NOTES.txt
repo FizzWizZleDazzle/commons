@@ -1,7 +1,8 @@
 commons is starting. The first start downloads the embedding model, which
 takes a few minutes.
 
-Create a user and a token:
+Create a user, give them a dashboard password, and mint an API token:
 
   kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "commons.name" . }} -- commons user add <name>
+  kubectl -n {{ .Release.Namespace }} exec -it deploy/{{ include "commons.name" . }} -- commons user passwd <name>
   kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "commons.name" . }} -- commons token create <name>

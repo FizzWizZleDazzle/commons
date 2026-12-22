@@ -1,10 +1,13 @@
+mod account;
 mod auth;
 mod db;
 mod embed;
 mod error;
 mod http;
 mod mcp;
+mod oauth;
 mod store;
+mod web;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -68,6 +71,10 @@ struct ServeArgs {
     media_dir: PathBuf,
     #[arg(long, env = "MAX_MEDIA_BYTES", default_value_t = 100 * 1024 * 1024)]
     max_media_bytes: usize,
+    /// Public base URL, such as https://commons.example.com. Used for share
+    /// links and OAuth metadata. When unset, it is taken from each request.
+    #[arg(long, env = "PUBLIC_URL")]
+    public_url: Option<String>,
     /// Host names the MCP endpoint answers to, comma separated. Leave empty
     /// to accept any Host header (only behind a proxy that checks it).
     #[arg(
@@ -92,6 +99,9 @@ enum UserCmd {
     List,
     /// Delete a user and their tokens.
     Remove { name: String },
+    /// Set the password a user signs in to the dashboard with. Reads it from
+    /// a prompt, or from standard input when that is not a terminal.
+    Passwd { name: String },
 }
 
 #[derive(Subcommand)]
@@ -184,7 +194,8 @@ async fn serve(pool: PgPool, dim: usize, args: ServeArgs) -> anyhow::Result<()> 
         .map(|h| h.trim().to_string())
         .filter(|h| !h.is_empty())
         .collect();
-    let app = http::router(store, hosts);
+    let public_url = args.public_url.filter(|u| !u.trim().is_empty());
+    let app = http::router(store, hosts, public_url);
     let listener = tokio::net::TcpListener::bind(&args.listen)
         .await
         .with_context(|| format!("binding {}", args.listen))?;
@@ -227,6 +238,14 @@ async fn user_cmd(pool: &PgPool, cmd: UserCmd) -> anyhow::Result<()> {
             for (name, admin) in rows {
                 println!("{name}{}", if admin { " (admin)" } else { "" });
             }
+        }
+        UserCmd::Passwd { name } => {
+            let id = user_id(pool, &name).await?;
+            let password = read_password()?;
+            account::set_password(pool, id, &password)
+                .await
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            println!("password set for {name}; their dashboard sessions were signed out");
         }
         UserCmd::Remove { name } => {
             let n = sqlx::query("DELETE FROM users WHERE name = $1")
@@ -359,4 +378,20 @@ async fn project_cmd(pool: &PgPool, cmd: ProjectCmd) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+fn read_password() -> anyhow::Result<String> {
+    use std::io::{BufRead, IsTerminal};
+    if std::io::stdin().is_terminal() {
+        let first = rpassword::prompt_password("New password: ")?;
+        let second = rpassword::prompt_password("Again: ")?;
+        if first != second {
+            bail!("the passwords do not match");
+        }
+        Ok(first)
+    } else {
+        let mut line = String::new();
+        std::io::stdin().lock().read_line(&mut line)?;
+        Ok(line.trim_end_matches(['\r', '\n']).to_string())
+    }
 }

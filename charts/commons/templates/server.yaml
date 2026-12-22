@@ -65,6 +65,10 @@ spec:
                   name: {{ . }}
                   key: api-key
             {{- end }}
+            {{- with .Values.publicUrl }}
+            - name: PUBLIC_URL
+              value: {{ . | quote }}
+            {{- end }}
             - name: ALLOWED_HOSTS
               value: {{ join "," .Values.allowedHosts | quote }}
             - name: MAX_MEDIA_BYTES

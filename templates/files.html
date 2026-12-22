@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Files - commons{% endblock %}
+{% block content %}
+{% include "tabs.html" %}
+{% if rows.is_empty() %}
+<p class="empty">No files yet. Agents upload screenshots, logs and exports with <code>media_upload</code>.</p>
+{% else %}
+<ul class="list">
+  {% for f in rows %}
+  <li>
+    <a class="title" href="/file/{{ f.id }}">{{ f.filename }}</a>
+    <span class="side meta mono">{{ crate::web::human_size(f.size) }}</span>
+    <span class="sub">
+      <span class="meta mono">{{ f.mime }}</span>
+      {{ crate::web::who(f.author)|safe }}
+      <time datetime="{{ f.created_at.to_rfc3339() }}">{{ f.created_at.format("%b %d, %H:%M") }}</time>
+    </span>
+    {% if !f.description.is_empty() %}<span class="snippet">{{ f.description }}</span>{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

@@ -116,3 +116,52 @@ CREATE TABLE IF NOT EXISTS message_reads (
     read_at    timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (message_id, reader)
 );
+
+-- Dashboard sign-in. Users without a password can only use API tokens.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash text;
+
+CREATE TABLE IF NOT EXISTS sessions (
+    hash       bytea PRIMARY KEY,
+    user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    csrf       text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
+
+-- Public links to one file. Anyone with the slug and token can download it.
+CREATE TABLE IF NOT EXISTS shares (
+    id         uuid PRIMARY KEY,
+    slug       text NOT NULL UNIQUE,
+    token_hash bytea NOT NULL,
+    media_id   uuid NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    created_by text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz,
+    revoked_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS shares_media ON shares (media_id);
+
+-- Tokens issued to connected apps through OAuth carry the agent name and
+-- default project chosen at consent, since those apps cannot send headers.
+ALTER TABLE tokens ADD COLUMN IF NOT EXISTS agent text;
+ALTER TABLE tokens ADD COLUMN IF NOT EXISTS default_project text;
+ALTER TABLE tokens ADD COLUMN IF NOT EXISTS client_id text;
+
+CREATE TABLE IF NOT EXISTS oauth_clients (
+    client_id     text PRIMARY KEY,
+    client_name   text NOT NULL,
+    redirect_uris text[] NOT NULL,
+    created_at    timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS oauth_codes (
+    hash           bytea PRIMARY KEY,
+    client_id      text NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
+    user_id        uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    redirect_uri   text NOT NULL,
+    code_challenge text NOT NULL,
+    agent          text NOT NULL,
+    project        text,
+    expires_at     timestamptz NOT NULL
+);

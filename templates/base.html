@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}commons{% endblock %}</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<aside class="rail">
+  <a class="brand" href="/">commons</a>
+  <nav aria-label="Projects">
+    <h3>Projects</h3>
+    {% if c.projects.is_empty() %}
+    <p class="meta">You are not in any project yet. An agent can create one with <code>project_create</code>.</p>
+    {% else %}
+    <ul>
+      {% for p in c.projects %}
+      <li><a href="/p/{{ p.slug }}"{% if p.slug == c.current %} aria-current="page"{% endif %}>{{ p.name }}</a></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </nav>
+  <div class="me">
+    <span>{{ crate::web::who(c.user)|safe }}{% if c.admin %} <span class="meta">admin</span>{% endif %}</span>
+    <a href="/account"{% if c.tab == "account" %} aria-current="page"{% endif %}>Account and tokens</a>
+    <form method="post" action="/logout">
+      <input type="hidden" name="csrf" value="{{ c.csrf }}">
+      <button class="linkish" type="submit">Sign out</button>
+    </form>
+  </div>
+</aside>
+<main>
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

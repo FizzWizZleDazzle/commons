@@ -91,17 +91,34 @@ pub async fn create_token(pool: &PgPool, user_id: Uuid, label: &str) -> Result<S
     Ok(token)
 }
 
-async fn lookup(pool: &PgPool, token: &str) -> Result<Option<(Uuid, String, bool)>> {
-    let row: Option<(Uuid, String, bool)> = sqlx::query_as(
+struct TokenRow {
+    user_id: Uuid,
+    user: String,
+    is_admin: bool,
+    agent: Option<String>,
+    default_project: Option<String>,
+}
+
+async fn lookup(pool: &PgPool, token: &str) -> Result<Option<TokenRow>> {
+    type Row = (Uuid, String, bool, Option<String>, Option<String>);
+    let row: Option<Row> = sqlx::query_as(
         "UPDATE tokens t SET last_used_at = now()
          FROM users u
          WHERE t.hash = $1 AND t.revoked_at IS NULL AND u.id = t.user_id
-         RETURNING u.id, u.name, u.is_admin",
+         RETURNING u.id, u.name, u.is_admin, t.agent, t.default_project",
     )
     .bind(hash_token(token))
     .fetch_optional(pool)
     .await?;
-    Ok(row)
+    Ok(row.map(
+        |(user_id, user, is_admin, agent, default_project)| TokenRow {
+            user_id,
+            user,
+            is_admin,
+            agent,
+            default_project,
+        },
+    ))
 }
 
 fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -112,43 +129,76 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
+/// What the bearer-token middleware needs: the database, and where to point
+/// clients that have no token yet.
+#[derive(Clone)]
+pub struct AuthState {
+    pub pool: PgPool,
+    pub public_url: Option<String>,
+}
+
 /// Axum middleware: resolves the bearer token to a [`Caller`] and stores it
-/// in the request extensions. Requests without a valid token get 401.
-pub async fn require_caller(State(pool): State<PgPool>, mut req: Request, next: Next) -> Response {
+/// in the request extensions. Requests without a valid token get 401 with a
+/// pointer to the OAuth metadata, which is how MCP clients find the sign-in.
+///
+/// The agent name and default project come from the request headers, or
+/// else from the token (set when a connected app was authorized).
+pub async fn require_caller(State(st): State<AuthState>, mut req: Request, next: Next) -> Response {
     let headers = req.headers();
+    let metadata = resource_metadata_url(&st, headers);
     let Some(token) = header(headers, "authorization").and_then(|v| v.strip_prefix("Bearer "))
     else {
-        return unauthorized("missing bearer token");
+        return unauthorized("missing bearer token", &metadata);
     };
-    let agent = header(headers, AGENT_HEADER)
-        .unwrap_or("default")
-        .to_string();
-    if !valid_name(&agent) {
-        return Error::BadRequest(format!("invalid agent name '{agent}'")).into_response();
-    }
-    let default_project = header(headers, PROJECT_HEADER).map(str::to_string);
+    let header_agent = header(headers, AGENT_HEADER).map(str::to_string);
+    let header_project = header(headers, PROJECT_HEADER).map(str::to_string);
 
-    match lookup(&pool, token.trim()).await {
-        Ok(Some((user_id, user, is_admin))) => {
+    match lookup(&st.pool, token.trim()).await {
+        Ok(Some(t)) => {
+            let agent = header_agent
+                .or(t.agent)
+                .unwrap_or_else(|| "default".to_string());
+            if !valid_name(&agent) {
+                return Error::BadRequest(format!("invalid agent name '{agent}'")).into_response();
+            }
             req.extensions_mut().insert(Caller {
-                user_id,
-                user,
-                is_admin,
+                user_id: t.user_id,
+                user: t.user,
+                is_admin: t.is_admin,
                 agent,
-                default_project,
+                default_project: header_project.or(t.default_project),
             });
             next.run(req).await
         }
-        Ok(None) => unauthorized("invalid or revoked token"),
+        Ok(None) => unauthorized("invalid or revoked token", &metadata),
         Err(e) => e.into_response(),
     }
 }
 
-fn unauthorized(msg: &str) -> Response {
+fn resource_metadata_url(st: &AuthState, headers: &HeaderMap) -> String {
+    let base = match &st.public_url {
+        Some(u) => u.trim_end_matches('/').to_string(),
+        None => {
+            let host = header(headers, "host").unwrap_or("localhost");
+            let proto = header(headers, "x-forwarded-proto").unwrap_or(
+                if host.starts_with("localhost") || host.starts_with("127.") {
+                    "http"
+                } else {
+                    "https"
+                },
+            );
+            format!("{proto}://{host}")
+        }
+    };
+    format!("{base}/.well-known/oauth-protected-resource/mcp")
+}
+
+fn unauthorized(msg: &str, metadata: &str) -> Response {
     let body = serde_json::json!({ "error": msg });
+    let challenge = format!("Bearer resource_metadata=\"{metadata}\"");
     (
         axum::http::StatusCode::UNAUTHORIZED,
-        [("www-authenticate", "Bearer")],
+        [("www-authenticate", challenge)],
         axum::Json(body),
     )
         .into_response()
