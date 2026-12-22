@@ -1,19 +1,22 @@
 {% extends "base.html" %}
 {% block title %}Search - commons{% endblock %}
 {% block content %}
-{% include "tabs.html" %}
+<h1>Search</h1>
+<nav class="tabs" aria-label="Kind">
+  {% for (id, label) in crate::web::KINDS %}<a href="/search?q={{ crate::web::urlencode(q) }}{% if !id.is_empty() %}&amp;kind={{ id }}{% endif %}"{% if *id == kind %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+</nav>
 {% if q.is_empty() %}
-<div class="empty"><b>Search this project</b>By meaning or exact words: "why does CI fail on ARM" finds "Flaky CI on ARM runners".</div>
+<div class="empty"><b>Search every project</b>Use exact words or describe it: "why does CI fail on ARM" finds "Flaky CI on ARM runners".</div>
 {% else if hits.is_empty() %}
 <div class="empty"><b>Nothing found</b>No match for "{{ q }}". Try other words.</div>
 {% else %}
-<p class="muted" style="margin-top:14px">Results for "{{ q }}"</p>
 <ul class="list">
   {% for h in hits %}
-  <li><a class="item" href="/{% if h.kind == "media" %}file{% else %}{{ h.kind }}{% endif %}/{{ h.id }}">
-    <span class="t">{{ h.title }}</span>
+  <li><a class="item" href="{{ crate::web::hit_path(h) }}">
+    <span class="t">{{ crate::web::hit_title(h) }}</span>
     <span class="r">{% if h.kind == "media" %}file{% else %}{{ h.kind }}{% endif %}</span>
-    {% if !h.snippet.is_empty() %}<span class="m"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:80ch">{{ h.snippet }}</span></span>{% endif %}
+    <span class="m">{{ crate::web::who(h.author)|safe }}<span class="dot-sep"></span>{{ h.project }}<span class="dot-sep"></span>{{ crate::web::ago(h.at) }}</span>
+    {% if !h.snippet.is_empty() && !h.title.is_empty() %}<span class="s">{{ crate::web::plain(h.snippet) }}</span>{% endif %}
   </a></li>
   {% endfor %}
 </ul>

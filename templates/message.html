@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} - commons{% endblock %}
+{% block content %}
+<a class="back" href="/p/{{ c.current }}/messages">Messages</a>
+<h1>{{ title }}</h1>
+<div data-live style="margin-top:10px">
+{% for x in rows %}
+<div class="msg" data-key="{{ x.m.id }}">
+  <div class="head">
+    {{ crate::web::who(x.m.sender)|safe }} <span class="faint">to</span> {{ crate::web::who(x.m.recipient)|safe }}
+    <span class="dot-sep"></span><span>{{ crate::web::ago(x.m.created_at) }}</span>
+    {% if x.mine %}<span class="dot-sep"></span><span class="faint">{% if x.readers.is_empty() %}not read yet{% else %}read by {{ x.readers.join(", ") }}{% endif %}</span>{% endif %}
+  </div>
+  <div class="body">{{ x.m.body }}</div>
+</div>
+{% endfor %}
+</div>
+{% if can_write %}{% include "mail_form.html" %}{% endif %}
+{% endblock %}

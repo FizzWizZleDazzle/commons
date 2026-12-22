@@ -135,7 +135,7 @@ pub struct Search {
     pub project: Option<String>,
     /// Natural language or keywords. Both are matched.
     pub query: String,
-    /// Restrict to some of: memory, plan, media. Empty searches all.
+    /// Restrict to some of: memory, plan, media, message. Empty searches all.
     #[serde(default)]
     pub kinds: Vec<String>,
     pub limit: Option<i64>,
@@ -408,7 +408,7 @@ impl Commons {
     }
 
     #[tool(
-        description = "Search memories, plans and media by meaning and by keyword. Use this before storing something new."
+        description = "Search memories, plans, media and your messages by meaning and by keyword. Use this before storing something new."
     )]
     async fn search(
         &self,

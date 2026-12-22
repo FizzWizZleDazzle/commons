@@ -4,13 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}commons{% endblock %}</title>
-<link rel="stylesheet" href="/static/app.css">
-<script src="/static/app.js" defer></script>
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/static/app.css?v={{ crate::web::assets() }}">
+<script src="/static/app.js?v={{ crate::web::assets() }}" defer></script>
 </head>
 <body>
 <header class="bar">
   <div class="bar-inner">
-    <a class="logo" href="/">commons</a>
+    <a class="logo" href="/"><img src="/favicon.svg" alt="" width="20" height="20">commons</a>
     <span class="sep">/</span>
     <details class="menu">
       <summary>{% if c.current.is_empty() %}<span class="muted">Projects</span>{% else %}{% for p in c.projects %}{% if p.slug == c.current %}{{ p.name }}{% endif %}{% endfor %}{% endif %}</summary>
@@ -20,7 +23,9 @@
         {% if c.admin %}<hr><a href="/admin/projects">Manage projects</a>{% endif %}
       </div>
     </details>
-    <span class="spacer"></span>
+    <form class="search" method="get" action="/search" role="search">
+      <input type="search" name="q" placeholder="Search everything" aria-label="Search everything" value="{{ c.query }}" autocomplete="off" aria-keyshortcuts="/"{% if c.tab == "search" %} autofocus{% endif %}>
+    </form>
     <details class="menu right">
       <summary>{{ c.user }}</summary>
       <div class="pop">
@@ -35,7 +40,7 @@
     </details>
   </div>
 </header>
-<main>
+<main id="view">
 {% block content %}{% endblock %}
 </main>
 </body>

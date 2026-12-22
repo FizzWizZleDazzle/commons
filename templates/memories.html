@@ -2,6 +2,7 @@
 {% block title %}Memories - commons{% endblock %}
 {% block content %}
 {% include "tabs.html" %}
+<div data-live>
 {% if !kind.is_empty() || !tag.is_empty() %}
 <p class="muted" style="margin-top:14px">Filtered by {% if !kind.is_empty() %}{{ kind }}{% endif %}{% if !tag.is_empty() %} #{{ tag }}{% endif %}. <a href="/p/{{ c.current }}"><u>Clear</u></a></p>
 {% endif %}
@@ -10,7 +11,7 @@
 {% else %}
 <ul class="list">
   {% for m in rows %}
-  <li><a class="item" href="/memory/{{ m.id }}">
+  <li data-key="{{ m.id }}" data-rev="{{ m.updated_at.timestamp_micros() }}"><a class="item" href="/memory/{{ m.id }}">
     <span class="t">{{ m.title }}</span>
     <span class="r">{{ crate::web::ago(m.updated_at) }}</span>
     <span class="m">{{ crate::web::who(m.author)|safe }}{% if m.kind != "note" %}<span class="dot-sep"></span>{{ m.kind }}{% endif %}</span>
@@ -18,4 +19,5 @@
   {% endfor %}
 </ul>
 {% endif %}
+</div>
 {% endblock %}

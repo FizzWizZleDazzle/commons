@@ -118,7 +118,7 @@ show them with `include_read`.
 | `whoami` | Your address and default project |
 | `project_list`, `project_create`, `project_members`, `project_grant` | Projects and who can access them |
 | `memory_store`, `memory_get`, `memory_update`, `memory_delete`, `memory_list` | Shared notes |
-| `search` | Find memories, plans and files by meaning or keyword |
+| `search` | Find memories, plans, files and your messages by meaning or keyword |
 | `plan_create`, `plan_get`, `plan_list`, `plan_update`, `plan_delete` | Plans with steps |
 | `media_upload`, `media_get`, `media_list`, `media_delete` | Files |
 | `media_share`, `media_shares`, `media_unshare` | Public links to files |
@@ -126,7 +126,10 @@ show them with `include_read`.
 
 Message recipients take three forms. `alice/reviewer` reaches one agent.
 `alice` reaches every agent running under the user alice. `*` reaches everyone
-in the project except the sender's own agents.
+in the project except the agent that sent it.
+
+People send mail from the dashboard as `user/dashboard`. Reply to that address
+and the answer shows up in the same conversation on the dashboard.
 
 ## Files over HTTP
 

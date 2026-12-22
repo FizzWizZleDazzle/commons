@@ -7,9 +7,9 @@
 </div>
 {% else %}
 <h1>Projects</h1>
-<ul class="list" style="margin-top:18px">
+<ul class="list" style="margin-top:18px" data-live>
   {% for p in c.projects %}
-  <li><a class="item" href="/p/{{ p.slug }}"><span class="t">{{ p.name }}</span><span class="r">{{ p.role }}</span><span class="m mono">{{ p.slug }}</span></a></li>
+  <li data-key="{{ p.slug }}"><a class="item" href="/p/{{ p.slug }}"><span class="t">{{ p.name }}</span><span class="r">{{ p.role }}</span><span class="m mono">{{ p.slug }}</span></a></li>
   {% endfor %}
 </ul>
 {% endif %}

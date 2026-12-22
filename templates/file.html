@@ -27,7 +27,7 @@
 </div>
 {% endif %}
 {% if can_write %}
-<form class="row" method="post" action="/file/{{ f.id }}/share" style="margin-bottom:14px">
+<form class="form-line" method="post" action="/file/{{ f.id }}/share" style="padding-top:0">
   <input type="hidden" name="csrf" value="{{ c.csrf }}">
   <select name="expires" aria-label="Link lifetime">
     <option value="">Works until revoked</option>
@@ -43,12 +43,12 @@
 <p class="muted">Not shared.</p>
 {% else %}
 <table>
-  <thead><tr><th>Link</th><th>Created by</th><th>Expires</th><th></th></tr></thead>
+  <thead><tr><th>Link</th><th class="hide-sm">Created by</th><th>Expires</th><th></th></tr></thead>
   <tbody>
   {% for s in shares %}
   <tr{% if !s.active() %} class="off"{% endif %}>
     <td class="mono">/media/{{ s.slug }}</td>
-    <td>{{ crate::web::who(s.created_by)|safe }}</td>
+    <td class="hide-sm">{{ crate::web::who(s.created_by)|safe }}</td>
     <td>{% if let Some(r) = s.revoked_at %}revoked {{ crate::web::ago(r) }}{% else if let Some(e) = s.expires_at %}{{ e.format("%b %-d, %H:%M") }}{% else %}never{% endif %}</td>
     <td class="actions">{% if s.active() && can_write %}
       <form method="post" action="/share/{{ s.slug }}/revoke" data-confirm="Revoke this link? Anyone using it loses access.">

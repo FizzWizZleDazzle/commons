@@ -4,12 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ status }} - commons</title>
-<link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/static/app.css?v={{ crate::web::assets() }}">
 </head>
 <body>
 <div class="center">
   <div class="card">
-    <div class="logo">commons</div>
+    <div class="logo"><img src="/favicon.svg" alt="" width="26" height="26">commons</div>
     <p class="faint mono">{{ status }}</p>
     <p>{{ message }}</p>
     <a class="btn ghost" href="/" style="justify-content:center">Go to the dashboard</a>

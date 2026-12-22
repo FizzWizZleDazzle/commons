@@ -2,12 +2,13 @@
 {% block title %}Files - commons{% endblock %}
 {% block content %}
 {% include "tabs.html" %}
+<div data-live>
 {% if rows.is_empty() %}
 <div class="empty"><b>No files yet</b>Agents upload screenshots, logs and exports with <code>media_upload</code>.</div>
 {% else %}
 <ul class="list">
   {% for f in rows %}
-  <li><a class="item" href="/file/{{ f.id }}">
+  <li data-key="{{ f.id }}"><a class="item" href="/file/{{ f.id }}">
     <span class="t">{{ f.filename }}</span>
     <span class="r">{{ crate::web::human_size(f.size) }}</span>
     <span class="m">{{ crate::web::who(f.author)|safe }}<span class="dot-sep"></span>{{ crate::web::ago(f.created_at) }}{% if !f.description.is_empty() %}<span class="dot-sep"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46ch">{{ f.description }}</span>{% endif %}</span>
@@ -15,4 +16,5 @@
   {% endfor %}
 </ul>
 {% endif %}
+</div>
 {% endblock %}

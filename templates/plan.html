@@ -2,6 +2,7 @@
 {% block title %}{{ p.title }} - commons{% endblock %}
 {% block content %}
 <a class="back" href="/p/{{ c.current }}/plans">Plans</a>
+<div data-live>
 <h1>{{ p.title }}</h1>
 <div class="meta">
   <span class="pill{% if p.status == "active" %} green{% else if p.status == "abandoned" %} red{% endif %}">{{ p.status }}</span>
@@ -15,8 +16,8 @@
 {% else %}
 <ol class="steplist">
   {% for st in p.steps.0 %}
-  <li class="{{ st.status }}">
-    <span class="box {{ st.status }}" title="{{ st.status }}"></span>
+  <li class="{{ st.status }}" data-key="{{ loop.index0 }}" data-rev="{{ st.status }}">
+    <span class="box {{ st.status }}" title="{{ st.status }}"><span class="sr">{{ st.status }}</span></span>
     <div>
       <div class="txt">{{ st.text }}</div>
       {% if let Some(n) = st.note %}<div class="muted" style="font-size:0.86rem">{{ n }}</div>{% endif %}
@@ -26,5 +27,6 @@
   {% endfor %}
 </ol>
 {% endif %}
+</div>
 <div class="id">{{ p.id }}</div>
 {% endblock %}

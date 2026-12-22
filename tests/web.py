@@ -105,7 +105,7 @@ status, h, html = page("/p/demo")
 check(status == 200 and "Memories" in html, "memories page renders")
 check("frame-ancestors 'none'" in h.get("content-security-policy", ""), "pages forbid framing")
 csrf = re.search(r'name="csrf" value="([0-9a-f]+)"', html).group(1)
-for path in ["/p/demo/plans", "/p/demo/files", "/p/demo/messages", "/p/demo/search?q=database", "/account", "/"]:
+for path in ["/p/demo/plans", "/p/demo/files", "/p/demo/messages", "/search?q=database", "/search?q=database&kind=plan", "/account", "/"]:
     status, _, _ = page(path)
     check(status in (200, 303), f"{path} renders")
 
@@ -123,6 +123,39 @@ f = mcp(TOKEN, "media_upload", {"X-Commons-Project": "demo"}, filename="x.svg",
         content_base64=base64.b64encode(svg).decode(), description="an svg")
 status, h, _ = request("GET", f"/file/{f['id']}/raw", headers=S)
 check("sandbox" in h.get("content-security-policy", ""), "files are served with a sandbox policy")
+
+# ---- icons and asset URLs
+for path, mime in [("/favicon.ico", "image/x-icon"), ("/favicon.svg", "image/svg+xml"), ("/apple-touch-icon.png", "image/png")]:
+    status, h, body = request("GET", path)
+    check(status == 200 and h["content-type"] == mime and len(body) > 100, f"{path} is served")
+css = re.search(r'href="(/static/app\.css\?v=[0-9a-f]+)"', html).group(1)
+check("immutable" in request("GET", css)[1]["cache-control"], "stylesheet URL is versioned")
+
+# ---- search and mail
+word = "zq" + secrets.token_hex(4)
+H = {"X-Commons-Project": "demo", "X-Commons-Agent": "worker"}
+mcp(TOKEN, "memory_store", H, title=f"Note {word}", body="A note.")
+status, h, _ = request("POST", "/p/demo/messages", headers=S, form={"csrf": csrf, "to": f"{USER}/worker", "subject": "Hi", "body": f"Look at {word}\r\nplease"})
+check(status == 303 and h["location"].startswith("/message/"), "dashboard sends a message")
+sent = h["location"]
+check("not read yet" in page(sent)[2], "a sent message shows as unread")
+found = page(f"/search?q={word[:7]}")[2]
+check(f"Note {word}" in found and sent in found, "search finds memories and messages from part of a word")
+found = page(f"/search?q={word}&kind=message")[2]
+check(sent in found and f"Note {word}" not in found, "search filters by kind")
+got = [m for m in mcp(TOKEN, "inbox", H) if word in m["body"]]
+check(len(got) == 1 and got[0]["sender"] == f"{USER}/dashboard" and "\r" not in got[0]["body"], "the agent receives it from user/dashboard")
+check(f"read by {USER}/worker" in page(sent)[2], "the message shows who read it")
+mcp(TOKEN, "message_send", H, to=f"{USER}/dashboard", body="On it.", reply_to=got[0]["id"])
+_, _, body = page(sent)
+check("On it." in body, "the agent's reply shows in the conversation")
+parent = re.search(r'name="reply_to" value="([^"]+)"', body).group(1)
+status, h, _ = request("POST", "/p/demo/messages", headers=S, form={"csrf": csrf, "to": f"{USER}/worker", "body": "Thanks.", "reply_to": parent})
+check(status == 303 and len(mcp(TOKEN, "message_thread", H, id=got[0]["id"])) == 3, "dashboard replies in the thread")
+status, _, body = request("POST", "/p/demo/messages", headers=S, form={"csrf": csrf, "to": "nobody/x", "body": "keep this text"})
+check(b"is not a member" in body and b"keep this text" in body, "a bad recipient keeps the draft")
+status, _, _ = request("POST", "/p/demo/messages", headers=S, form={"csrf": "bad", "to": "*", "body": "x"})
+check(status == 403, "sending needs a valid form token")
 
 # ---- share links through the dashboard
 status, _, _ = request("POST", f"/file/{f['id']}/share", headers=S, form={"csrf": "bad", "expires": ""})
@@ -229,6 +262,8 @@ check(status == 200 and pw, "admin creates a user and gets a one-time password")
 status, h, _ = request("POST", "/login", form={"name": "web-test-user", "password": pw.group(1), "next": "/"})
 other = {"Cookie": re.search(r"commons_session=[0-9a-f]+", h["set-cookie"]).group(0)}
 check(status == 303, "the new user can sign in with that password")
+check(request("GET", sent, headers=other)[0] == 404, "another user cannot open the conversation")
+check(b"Nothing found" in request("GET", f"/search?q={word}", headers=other)[2], "another user's search does not find it")
 check(request("GET", "/admin/users", headers=other)[0] == 403, "a regular user cannot open admin pages")
 status, _, body = request("POST", "/admin/users/web-test-user/password", headers=S, form={"csrf": csrf})
 check(re.search(r'id="new-pw"', body.decode()) is not None, "admin resets a password")

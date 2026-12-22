@@ -34,8 +34,9 @@ pub fn router(web: Web) -> Router {
         .route("/p/{project}", get(memories))
         .route("/p/{project}/plans", get(plans))
         .route("/p/{project}/files", get(files))
-        .route("/p/{project}/messages", get(messages))
-        .route("/p/{project}/search", get(search))
+        .route("/p/{project}/messages", get(messages).post(send_message))
+        .route("/search", get(search))
+        .route("/message/{id}", get(message))
         .route("/memory/{id}", get(memory))
         .route("/plan/{id}", get(plan))
         .route("/file/{id}", get(file))
@@ -49,6 +50,9 @@ pub fn router(web: Web) -> Router {
         .route("/media/{slug}", get(open_share))
         .route("/static/app.css", get(css))
         .route("/static/app.js", get(js))
+        .route("/favicon.svg", get(favicon_svg))
+        .route("/favicon.ico", get(favicon_ico))
+        .route("/apple-touch-icon.png", get(touch_icon))
         .layer(axum::middleware::from_fn(page_headers))
         .with_state(web)
 }
@@ -284,6 +288,21 @@ pub fn markdown(src: &str) -> String {
     out
 }
 
+/// Where a search hit opens, and what its kind is called on the page.
+pub fn hit_path(h: &Hit) -> String {
+    let page = if h.kind == "media" { "file" } else { &h.kind };
+    format!("/{page}/{}", h.id)
+}
+
+/// A one-line preview, used as the title of messages without a subject.
+pub fn hit_title(h: &Hit) -> String {
+    if h.title.trim().is_empty() {
+        plain(&h.snippet)
+    } else {
+        h.title.clone()
+    }
+}
+
 /// "5m ago", "3h ago", "2d ago", then a date.
 pub fn ago(t: &chrono::DateTime<chrono::Utc>) -> String {
     let secs = (chrono::Utc::now() - *t).num_seconds().max(0);
@@ -294,6 +313,22 @@ pub fn ago(t: &chrono::DateTime<chrono::Utc>) -> String {
         86400..604800 => format!("{}d ago", secs / 86400),
         _ => t.format("%b %-d, %Y").to_string(),
     }
+}
+
+/// Markdown reduced to its text on one line, for previews.
+pub fn plain(src: &str) -> String {
+    use pulldown_cmark::{Event, Parser};
+    let mut out = String::new();
+    for e in Parser::new(src) {
+        match e {
+            Event::Text(t) | Event::Code(t) | Event::Html(t) | Event::InlineHtml(t) => {
+                out.push_str(&t)
+            }
+            Event::SoftBreak | Event::HardBreak | Event::End(_) => out.push(' '),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub fn human_size(n: &i64) -> String {
@@ -317,6 +352,8 @@ pub struct Chrome {
     pub projects: Vec<ProjectInfo>,
     pub current: String,
     pub tab: &'static str,
+    /// Text in the search box.
+    pub query: String,
 }
 
 impl Web {
@@ -333,6 +370,7 @@ impl Web {
             projects: self.store.list_projects(&s.caller).await?,
             current: current.to_string(),
             tab,
+            query: String::new(),
         })
     }
 
@@ -498,7 +536,7 @@ async fn memories(
 #[template(path = "plans.html")]
 struct PlansPage {
     c: Chrome,
-    rows: Vec<(PlanSummary, Vec<String>)>,
+    rows: Vec<PlanSummary>,
 }
 
 async fn plans(
@@ -506,23 +544,10 @@ async fn plans(
     SignedIn(s): SignedIn,
     Path(project): Path<String>,
 ) -> PageResult {
-    let list = web
+    let rows = web
         .store
         .list_plans(&s.caller, Some(&project), None, 200)
         .await?;
-    let mut rows = Vec::with_capacity(list.len());
-    for p in list {
-        let steps = web
-            .store
-            .plan(&s.caller, p.id)
-            .await?
-            .steps
-            .0
-            .into_iter()
-            .map(|st| st.status)
-            .collect();
-        rows.push((p, steps));
-    }
     let c = web.chrome(&s, &project, "plans").await?;
     Ok(render(&PlansPage { c, rows }))
 }
@@ -544,11 +569,66 @@ async fn files(
     Ok(render(&FilesPage { c, rows }))
 }
 
+/// A message with what the page says about it.
+struct Mail {
+    m: Message,
+    /// Sent by the signed-in user or one of their agents.
+    mine: bool,
+    readers: Vec<String>,
+}
+
+async fn mails(web: &Web, s: &Session, rows: Vec<Message>) -> Result<Vec<Mail>, PageError> {
+    let mut readers = web.store.readers(&rows).await?;
+    let me = format!("{}/", s.caller.user);
+    Ok(rows
+        .into_iter()
+        .map(|m| Mail {
+            mine: m.sender.starts_with(&me),
+            readers: readers.remove(&m.id).unwrap_or_default(),
+            m,
+        })
+        .collect())
+}
+
+/// What the message form holds.
+#[derive(Default)]
+struct Draft {
+    to: String,
+    subject: String,
+    body: String,
+    reply_to: String,
+    error: Option<String>,
+}
+
 #[derive(Template)]
 #[template(path = "messages.html")]
 struct MessagesPage {
     c: Chrome,
-    rows: Vec<Message>,
+    rows: Vec<Mail>,
+    draft: Draft,
+    addresses: Vec<String>,
+    can_write: bool,
+}
+
+async fn can_write(web: &Web, s: &Session, project: &str) -> bool {
+    web.store
+        .project(&s.caller, Some(project), crate::auth::Role::Write)
+        .await
+        .is_ok()
+}
+
+async fn messages_view(web: &Web, s: &Session, project: &str, draft: Draft) -> PageResult {
+    let rows = web
+        .store
+        .user_messages(&s.caller, Some(project), 200)
+        .await?;
+    Ok(render(&MessagesPage {
+        rows: mails(web, s, rows).await?,
+        draft,
+        addresses: web.store.addresses(&s.caller, project).await?,
+        can_write: can_write(web, s, project).await,
+        c: web.chrome(s, project, "messages").await?,
+    }))
 }
 
 async fn messages(
@@ -556,43 +636,173 @@ async fn messages(
     SignedIn(s): SignedIn,
     Path(project): Path<String>,
 ) -> PageResult {
-    let rows = web
-        .store
-        .user_messages(&s.caller, Some(&project), 200)
-        .await?;
-    let c = web.chrome(&s, &project, "messages").await?;
-    Ok(render(&MessagesPage { c, rows }))
+    messages_view(&web, &s, &project, Draft::default()).await
 }
+
+#[derive(Template)]
+#[template(path = "message.html")]
+struct MessagePage {
+    c: Chrome,
+    title: String,
+    rows: Vec<Mail>,
+    draft: Draft,
+    addresses: Vec<String>,
+    can_write: bool,
+}
+
+/// A whole conversation, with a reply form.
+async fn message_view(web: &Web, s: &Session, id: Uuid, draft: Option<Draft>) -> PageResult {
+    let rows = web.store.thread(&s.caller, id).await?;
+    let project = rows[0].project.clone();
+    let title = rows
+        .iter()
+        .map(|m| m.subject.trim())
+        .find(|t| !t.is_empty())
+        .unwrap_or("Conversation")
+        .to_string();
+    let rows = mails(web, s, rows).await?;
+    // Answer whoever wrote last; after one's own message, write to the same
+    // recipient again.
+    let last = rows.iter().rev().find(|r| !r.mine).or(rows.last());
+    let draft = draft.unwrap_or_else(|| Draft {
+        to: last
+            .map(|r| if r.mine { &r.m.recipient } else { &r.m.sender })
+            .cloned()
+            .unwrap_or_default(),
+        reply_to: rows.last().map(|r| r.m.id.to_string()).unwrap_or_default(),
+        ..Draft::default()
+    });
+    Ok(render(&MessagePage {
+        title,
+        rows,
+        draft,
+        addresses: web.store.addresses(&s.caller, &project).await?,
+        can_write: can_write(web, s, &project).await,
+        c: web.chrome(s, &project, "messages").await?,
+    }))
+}
+
+async fn message(
+    State(web): State<Web>,
+    SignedIn(s): SignedIn,
+    Path(id): Path<Uuid>,
+) -> PageResult {
+    message_view(&web, &s, id, None).await
+}
+
+#[derive(Deserialize)]
+struct MessageForm {
+    csrf: String,
+    to: String,
+    #[serde(default)]
+    subject: String,
+    body: String,
+    #[serde(default)]
+    reply_to: String,
+}
+
+/// Sends mail as `user/dashboard`.
+async fn send_message(
+    State(web): State<Web>,
+    SignedIn(s): SignedIn,
+    Path(project): Path<String>,
+    Form(f): Form<MessageForm>,
+) -> PageResult {
+    check_csrf(&s, &f.csrf)?;
+    let to = match f.to.trim().to_lowercase().as_str() {
+        "everyone" => "*".to_string(),
+        t => t.to_string(),
+    };
+    let parent = match f.reply_to.as_str() {
+        "" => None,
+        id => Some(
+            Uuid::parse_str(id)
+                .map_err(|_| PageError(Error::BadRequest("bad message id".into())))?,
+        ),
+    };
+    // Browsers send line breaks in text areas as CRLF.
+    let body = f.body.replace("\r\n", "\n");
+    let sent = web
+        .store
+        .send(
+            &s.caller,
+            Some(&project),
+            &to,
+            f.subject.trim(),
+            body.trim_end(),
+            parent,
+        )
+        .await;
+    match sent {
+        Ok(id) => Ok(Redirect::to(&format!("/message/{id}")).into_response()),
+        Err(e @ (Error::BadRequest(_) | Error::NotFound(_))) => {
+            let draft = Draft {
+                to,
+                subject: f.subject,
+                body,
+                reply_to: f.reply_to,
+                error: Some(e.to_string()),
+            };
+            match parent {
+                Some(id) => message_view(&web, &s, id, Some(draft)).await,
+                None => messages_view(&web, &s, &project, draft).await,
+            }
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub const KINDS: [(&str, &str); 5] = [
+    ("", "Everything"),
+    ("memory", "Memories"),
+    ("plan", "Plans"),
+    ("media", "Files"),
+    ("message", "Messages"),
+];
 
 #[derive(Template)]
 #[template(path = "search.html")]
 struct SearchPage {
     c: Chrome,
     q: String,
+    kind: String,
     hits: Vec<Hit>,
 }
 
 #[derive(Deserialize)]
 struct SearchQuery {
     q: Option<String>,
+    kind: Option<String>,
 }
 
+/// Searches every project the user can open.
 async fn search(
     State(web): State<Web>,
     SignedIn(s): SignedIn,
-    Path(project): Path<String>,
     Query(q): Query<SearchQuery>,
 ) -> PageResult {
     let query = q.q.unwrap_or_default().trim().to_string();
+    let kind = q
+        .kind
+        .filter(|k| KINDS.iter().any(|(id, _)| id == k))
+        .unwrap_or_default();
+    let kinds: Vec<String> = Some(kind.clone())
+        .filter(|k| !k.is_empty())
+        .into_iter()
+        .collect();
     let hits = if query.is_empty() {
         Vec::new()
     } else {
-        web.store
-            .search(&s.caller, Some(&project), &query, &[], 30)
-            .await?
+        web.store.search_all(&s.caller, &query, &kinds, 40).await?
     };
-    let c = web.chrome(&s, &project, "search").await?;
-    Ok(render(&SearchPage { c, q: query, hits }))
+    let mut c = web.chrome(&s, "", "search").await?;
+    c.query = query.clone();
+    Ok(render(&SearchPage {
+        c,
+        q: query,
+        kind,
+        hits,
+    }))
 }
 
 // ---------------------------------------------------------------- details
@@ -663,11 +873,7 @@ async fn file(
     Query(q): Query<FileQuery>,
 ) -> PageResult {
     let f = web.store.media_info(&s.caller, id).await?;
-    let can_write = web
-        .store
-        .project(&s.caller, Some(&f.project), crate::auth::Role::Write)
-        .await
-        .is_ok();
+    let can_write = can_write(&web, &s, &f.project).await;
     let text =
         if (f.mime.starts_with("text/") || f.mime == "application/json") && f.size <= 512 * 1024 {
             let (_, bytes) = web.store.read_media(&s.caller, id).await?;
@@ -900,24 +1106,61 @@ async fn revoke_token(
 
 // ---------------------------------------------------------------- static
 
-async fn css() -> Response {
+const CSS: &str = include_str!("../static/app.css");
+const JS: &str = include_str!("../static/app.js");
+
+/// Hash of the stylesheet and script, put in their URLs. A new release gets
+/// new URLs, so browsers and proxies never pair new pages with old styles.
+pub fn assets() -> &'static str {
+    use sha2::{Digest, Sha256};
+    static HASH: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let mut h = Sha256::new();
+        h.update(CSS);
+        h.update(JS);
+        hex::encode(&h.finalize()[..6])
+    });
+    &HASH
+}
+
+fn asset(mime: &'static str, cache: &'static str, body: &'static [u8]) -> Response {
     (
-        [
-            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
-            (header::CACHE_CONTROL, "public, max-age=3600"),
-        ],
-        include_str!("../static/app.css"),
+        [(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, cache)],
+        body,
     )
         .into_response()
 }
 
+const VERSIONED: &str = "public, max-age=31536000, immutable";
+const ICON: &str = "public, max-age=86400";
+
+async fn css() -> Response {
+    asset("text/css; charset=utf-8", VERSIONED, CSS.as_bytes())
+}
+
 async fn js() -> Response {
-    (
-        [
-            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
-            (header::CACHE_CONTROL, "public, max-age=3600"),
-        ],
-        include_str!("../static/app.js"),
+    asset("text/javascript; charset=utf-8", VERSIONED, JS.as_bytes())
+}
+
+async fn favicon_svg() -> Response {
+    asset(
+        "image/svg+xml",
+        ICON,
+        include_bytes!("../static/favicon.svg"),
     )
-        .into_response()
+}
+
+async fn favicon_ico() -> Response {
+    asset(
+        "image/x-icon",
+        ICON,
+        include_bytes!("../static/favicon.ico"),
+    )
+}
+
+async fn touch_icon() -> Response {
+    asset(
+        "image/png",
+        ICON,
+        include_bytes!("../static/apple-touch-icon.png"),
+    )
 }

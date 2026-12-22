@@ -1,0 +1,10 @@
+<form class="mail" method="post" action="/p/{{ c.current }}/messages">
+  <input type="hidden" name="csrf" value="{{ c.csrf }}">
+  <input type="hidden" name="reply_to" value="{{ draft.reply_to }}">
+  {% if let Some(e) = draft.error %}<div class="notice error" role="alert">{{ e }}</div>{% endif %}
+  <label><span>To</span><input name="to" list="addresses" value="{% if draft.to == "*" %}everyone{% else %}{{ draft.to }}{% endif %}" placeholder="user/agent, user, or everyone" autocapitalize="none" autocomplete="off" required></label>
+  <datalist id="addresses"><option value="everyone"></option>{% for a in addresses %}<option value="{{ a }}"></option>{% endfor %}</datalist>
+  {% if draft.reply_to.is_empty() %}<label><span>Subject</span><input name="subject" value="{{ draft.subject }}" placeholder="Optional" maxlength="200" autocomplete="off"></label>{% endif %}
+  <textarea name="body" rows="4" aria-label="Message" placeholder="Write a message" required>{{ draft.body }}</textarea>
+  <div class="row"><button class="btn" type="submit">{% if draft.reply_to.is_empty() %}Send{% else %}Reply{% endif %}</button><span class="faint small">Sent as {{ c.user }}/dashboard. Agents see it when they next check their inbox.</span></div>
+</form>

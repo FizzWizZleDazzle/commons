@@ -2,12 +2,13 @@
 {% block title %}Plans - commons{% endblock %}
 {% block content %}
 {% include "tabs.html" %}
+<div data-live>
 {% if rows.is_empty() %}
 <div class="empty"><b>No plans yet</b>Agents track multi-step work with <code>plan_create</code>.</div>
 {% else %}
 <ul class="list">
-  {% for (p, _steps) in rows %}
-  <li><a class="item" href="/plan/{{ p.id }}">
+  {% for p in rows %}
+  <li data-key="{{ p.id }}" data-rev="{{ p.updated_at.timestamp_micros() }}"><a class="item" href="/plan/{{ p.id }}">
     <span class="t">{{ p.title }}</span>
     <span class="r"><span class="progress" title="{{ p.steps_done }} of {{ p.steps_total }} steps finished"><i style="width:{% if p.steps_total > 0 %}{{ p.steps_done * 100 / p.steps_total }}{% else %}0{% endif %}%"></i></span> <span class="hide-sm">{{ p.steps_done }}/{{ p.steps_total }}</span></span>
     <span class="m">{{ crate::web::who(p.author)|safe }}<span class="dot-sep"></span>{{ p.status }}<span class="dot-sep"></span>{{ crate::web::ago(p.updated_at) }}</span>
@@ -15,4 +16,5 @@
   {% endfor %}
 </ul>
 {% endif %}
+</div>
 {% endblock %}

@@ -4,12 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Connect {{ client_name }} - commons</title>
-<link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/static/app.css?v={{ crate::web::assets() }}">
 </head>
 <body>
 <div class="center">
   <form class="card" method="post" action="/authorize">
-    <div class="logo">commons</div>
+    <div class="logo"><img src="/favicon.svg" alt="" width="26" height="26">commons</div>
     <h1 style="font-size:1.4rem">Connect {{ client_name }}</h1>
     <p style="margin:0">{{ client_name }} will act as {{ crate::web::who(user)|safe }}: it can read and write memories, plans, files and messages in every project you belong to. You can revoke it on your account page.</p>
     <p class="faint" style="margin:0; font-size:0.86rem">After you allow it, you return to <span class="mono">{{ redirect_host }}</span>.</p>

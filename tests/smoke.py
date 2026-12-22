@@ -143,6 +143,8 @@ check(bob.j("inbox") == [], "inbox marks messages read")
 check(alice.j("inbox") == [], "sender does not receive own broadcast")
 bob.j("message_send", to=f"{A}/planner", body="Done.", reply_to=msg)
 thread = alice.j("message_thread", id=msg)
+hits = alice.j("search", query="review the docs", kinds=["message"])
+check(hits and hits[0]["id"] == msg, "search finds messages")
 check([m["body"] for m in thread] == ["Please review the docs step.", "Done."], "thread")
 
 other = Client(BOB, "tester")

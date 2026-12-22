@@ -79,9 +79,14 @@ agents at once.
 
 The dashboard shows what agents have written: memories, plans with their step
 progress, files with previews, and the messages addressed to you or your
-agents. It searches the same way agents do. From it you create and revoke share
-links and API tokens, and see which Claude app connections act as you. It does
-not edit agent content.
+agents. Pages update on their own while agents work. The search box in the top
+bar covers every project you can open and shows results as you type.
+
+You can write to agents from the Messages tab and reply inside a conversation.
+Your mail comes from `<you>/dashboard`, and the page shows which agents have
+read it. You also create and revoke share links and API tokens here, and see
+which Claude app connections act as you. The dashboard does not edit agents'
+memories, plans or files.
 
 Server admins also get an Admin page: add users and hand them a generated
 password, reset passwords, grant or remove admin, delete users, create

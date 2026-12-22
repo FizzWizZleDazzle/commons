@@ -1,6 +1,7 @@
 //! Data access. Every function takes the [`Caller`] and checks project
 //! membership before touching data, so the MCP and HTTP layers can stay thin.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
@@ -822,10 +823,23 @@ impl Store {
                 )));
             }
         }
+        if body.trim().is_empty() {
+            return Err(Error::BadRequest("the message is empty".into()));
+        }
+        if let Some(parent) = reply_to {
+            // Also refuses parents the sender cannot see.
+            let thread = self.thread(caller, parent).await?;
+            if thread.first().is_some_and(|m| m.project != p.slug) {
+                return Err(Error::BadRequest(
+                    "a reply must be in the same project as the message it answers".into(),
+                ));
+            }
+        }
         let id = Uuid::new_v4();
+        let embedding = self.try_embed(&memory_text(subject, body)).await;
         sqlx::query(
-            "INSERT INTO messages (id, project_id, sender, recipient, subject, body, reply_to)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            "INSERT INTO messages (id, project_id, sender, recipient, subject, body, reply_to, embedding)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(id)
         .bind(p.id)
@@ -834,13 +848,14 @@ impl Store {
         .bind(subject)
         .bind(body)
         .bind(reply_to)
+        .bind(embedding)
         .execute(&self.pool)
         .await?;
         Ok(id)
     }
 
     /// Messages addressed to the caller: to its agent address, to its user
-    /// name, or to everyone. A user's own broadcasts are left out. With no
+    /// name, or to everyone. What the agent itself sent is left out. With no
     /// project given, covers every project the caller belongs to.
     pub async fn inbox(
         &self,
@@ -897,6 +912,9 @@ impl Store {
     }
 
     /// The message `id` and every reply below it, oldest first.
+    ///
+    /// Only messages the caller's user may see are returned, and a message
+    /// they may not see is reported as missing.
     pub async fn thread(&self, caller: &Caller, id: Uuid) -> Result<Vec<Message>> {
         let slug: String = sqlx::query_scalar(
             "SELECT p.slug FROM messages m JOIN projects p ON p.id = m.project_id WHERE m.id = $1",
@@ -921,11 +939,17 @@ impl Store {
              SELECT t.id, p.slug AS project, t.sender, t.recipient, t.subject, t.body,
                     t.reply_to, t.created_at
              FROM tree t JOIN projects p ON p.id = t.project_id
+             WHERE (t.recipient IN ('*', $2) OR starts_with(t.recipient, $2 || '/')
+                    OR starts_with(t.sender, $2 || '/'))
              ORDER BY t.created_at",
         )
         .bind(id)
+        .bind(&caller.user)
         .fetch_all(&self.pool)
         .await?;
+        if !rows.iter().any(|m: &Message| m.id == id) {
+            return Err(Error::NotFound(format!("message {id} not found")));
+        }
         Ok(rows)
     }
 }
@@ -934,17 +958,74 @@ impl Store {
 
 #[derive(Serialize, FromRow)]
 pub struct Hit {
+    /// memory, plan, media or message.
     pub kind: String,
     pub id: Uuid,
+    pub project: String,
     pub title: String,
     pub snippet: String,
+    pub author: String,
+    pub at: DateTime<Utc>,
     pub score: f64,
 }
 
+/// How one table takes part in search. All of it is fixed SQL.
+struct Source {
+    kind: &'static str,
+    table: &'static str,
+    title: &'static str,
+    text: &'static str,
+    author: &'static str,
+    at: &'static str,
+    /// Extra condition on rows; `$5` is the caller's user name.
+    visible: &'static str,
+}
+
+const SOURCES: [Source; 4] = [
+    Source {
+        kind: "memory",
+        table: "memories",
+        title: "title",
+        text: "body",
+        author: "author",
+        at: "updated_at",
+        visible: "$5::text IS NOT NULL",
+    },
+    Source {
+        kind: "plan",
+        table: "plans",
+        title: "title",
+        text: "body",
+        author: "author",
+        at: "updated_at",
+        visible: "$5::text IS NOT NULL",
+    },
+    Source {
+        kind: "media",
+        table: "media",
+        title: "filename",
+        text: "description",
+        author: "author",
+        at: "created_at",
+        visible: "$5::text IS NOT NULL",
+    },
+    Source {
+        kind: "message",
+        table: "messages",
+        title: "subject",
+        text: "body",
+        author: "sender",
+        at: "created_at",
+        visible: "(recipient IN ('*', $5::text) OR starts_with(recipient, $5 || '/')
+                   OR starts_with(sender, $5 || '/'))",
+    },
+];
+
 impl Store {
-    /// Hybrid search over memories, plans and media descriptions. Vector
-    /// similarity and full-text rank are merged with reciprocal rank fusion,
-    /// so exact identifiers and paraphrases both find their match.
+    /// Hybrid search over memories, plans, media descriptions and the
+    /// caller's messages in one project. Vector similarity, full-text rank
+    /// and plain substring matches are merged with reciprocal rank fusion,
+    /// so paraphrases, exact identifiers and half-typed words all match.
     pub async fn search(
         &self,
         caller: &Caller,
@@ -954,51 +1035,101 @@ impl Store {
         limit: i64,
     ) -> Result<Vec<Hit>> {
         let p = self.project(caller, slug, Role::Read).await?;
+        self.search_in(caller, &[p.id], query, kinds, limit).await
+    }
+
+    /// The same search over every project the caller can open.
+    pub async fn search_all(
+        &self,
+        caller: &Caller,
+        query: &str,
+        kinds: &[String],
+        limit: i64,
+    ) -> Result<Vec<Hit>> {
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT p.id FROM projects p
+             WHERE $2 OR EXISTS (SELECT 1 FROM members m
+                                 WHERE m.project_id = p.id AND m.user_id = $1)",
+        )
+        .bind(caller.user_id)
+        .bind(caller.is_admin)
+        .fetch_all(&self.pool)
+        .await?;
+        self.search_in(caller, &ids, query, kinds, limit).await
+    }
+
+    async fn search_in(
+        &self,
+        caller: &Caller,
+        projects: &[Uuid],
+        query: &str,
+        kinds: &[String],
+        limit: i64,
+    ) -> Result<Vec<Hit>> {
         let embedding = self.try_embed(query).await;
-        let want = |k: &str| kinds.is_empty() || kinds.iter().any(|x| x == k);
         let limit = limit.clamp(1, 100);
+        let escaped = query
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let pattern = format!("%{escaped}%");
 
         let mut tx = self.pool.begin().await?;
-        // Keep scanning the HNSW graph until enough rows pass the project filter.
+        // Keep scanning the HNSW graph until enough rows pass the filters.
         sqlx::query("SET LOCAL hnsw.iterative_scan = relaxed_order")
             .execute(&mut *tx)
             .await?;
 
-        let mut hits = Vec::new();
-        for (kind, table, title, text) in [
-            ("memory", "memories", "title", "body"),
-            ("plan", "plans", "title", "body"),
-            ("media", "media", "filename", "description"),
-        ] {
-            if !want(kind) {
+        let mut hits: Vec<Hit> = Vec::new();
+        for s in &SOURCES {
+            if !kinds.is_empty() && !kinds.iter().any(|k| k == s.kind) {
                 continue;
             }
+            let Source {
+                kind,
+                table,
+                title,
+                text,
+                author,
+                at,
+                visible,
+            } = s;
             let sql = format!(
                 "WITH v AS (
-                     SELECT id, row_number() OVER (ORDER BY embedding <=> $2) AS r
-                     FROM (SELECT id, embedding FROM {table}
-                           WHERE project_id = $1 AND $2::vector IS NOT NULL AND embedding IS NOT NULL
+                     SELECT id, row_number() OVER (ORDER BY d) AS r
+                     FROM (SELECT id, embedding <=> $2 AS d FROM {table}
+                           WHERE project_id = ANY($1) AND {visible}
+                             AND $2::vector IS NOT NULL AND embedding IS NOT NULL
                            ORDER BY embedding <=> $2 LIMIT 50) s
                  ), t AS (
                      SELECT id, row_number() OVER (ORDER BY rank DESC) AS r
                      FROM (SELECT id, ts_rank_cd(fts, q) AS rank
                            FROM {table}, websearch_to_tsquery('english', $3) q
-                           WHERE project_id = $1 AND fts @@ q
+                           WHERE project_id = ANY($1) AND {visible} AND fts @@ q
                            ORDER BY rank DESC LIMIT 50) s
+                 ), l AS (
+                     SELECT id, row_number() OVER (ORDER BY in_title DESC, at DESC) AS r
+                     FROM (SELECT id, {title} ILIKE $6 AS in_title, {at} AS at FROM {table}
+                           WHERE project_id = ANY($1) AND {visible}
+                             AND ({title} ILIKE $6 OR {text} ILIKE $6)
+                           ORDER BY in_title DESC, at DESC LIMIT 50) s
                  ), fused AS (
-                     SELECT id, sum(1.0 / (60 + r))::float8 AS score
-                     FROM (SELECT * FROM v UNION ALL SELECT * FROM t) u GROUP BY id
+                     SELECT id AS hit, sum(1.0 / (60 + r))::float8 AS score
+                     FROM (SELECT * FROM v UNION ALL SELECT * FROM t UNION ALL SELECT * FROM l) u
+                     GROUP BY id
                  )
-                 SELECT '{kind}' AS kind, x.id, x.{title} AS title,
-                        left(x.{text}, 300) AS snippet, f.score
-                 FROM fused f JOIN {table} x ON x.id = f.id
+                 SELECT '{kind}' AS kind, x.id, p.slug AS project, x.{title} AS title,
+                        left(x.{text}, 300) AS snippet, x.{author} AS author, x.{at} AS at, f.score
+                 FROM fused f JOIN {table} x ON x.id = f.hit JOIN projects p ON p.id = x.project_id
                  ORDER BY f.score DESC LIMIT $4"
             );
             let rows: Vec<Hit> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
-                .bind(p.id)
+                .bind(projects)
                 .bind(embedding.clone())
                 .bind(query)
                 .bind(limit)
+                .bind(&caller.user)
+                .bind(&pattern)
                 .fetch_all(&mut *tx)
                 .await?;
             hits.extend(rows);
@@ -1017,6 +1148,7 @@ impl Store {
             ("memories", "title || E'\\n\\n' || body"),
             ("plans", "title || E'\\n\\n' || body"),
             ("media", "filename || E'\\n\\n' || description"),
+            ("messages", "subject || E'\\n\\n' || body"),
         ] {
             let rows: Vec<(Uuid, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
                 "SELECT id, {text} FROM {table} WHERE embedding IS NULL LIMIT 100"
@@ -1209,20 +1341,62 @@ impl Store {
         limit: i64,
     ) -> Result<Vec<Message>> {
         let p = self.project(caller, slug, Role::Read).await?;
-        let prefix = format!("{}/", caller.user);
         let rows = sqlx::query_as(
             "SELECT m.id, p.slug AS project, m.sender, m.recipient, m.subject, m.body,
                     m.reply_to, m.created_at
              FROM messages m JOIN projects p ON p.id = m.project_id
              WHERE m.project_id = $1
-               AND (m.recipient IN ('*', $2) OR starts_with(m.recipient, $3)
-                    OR starts_with(m.sender, $3))
-             ORDER BY m.created_at DESC LIMIT $4",
+               AND (m.recipient IN ('*', $2) OR starts_with(m.recipient, $2 || '/')
+                    OR starts_with(m.sender, $2 || '/'))
+             ORDER BY m.created_at DESC LIMIT $3",
         )
         .bind(p.id)
         .bind(&caller.user)
-        .bind(&prefix)
         .bind(limit.clamp(1, 500))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    /// Which agents have read each message.
+    pub async fn readers(&self, messages: &[Message]) -> Result<HashMap<Uuid, Vec<String>>> {
+        let ids: Vec<Uuid> = messages.iter().map(|m| m.id).collect();
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT message_id, reader FROM message_reads
+             WHERE message_id = ANY($1) ORDER BY read_at",
+        )
+        .bind(&ids)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut out: HashMap<Uuid, Vec<String>> = HashMap::new();
+        for (id, reader) in rows {
+            out.entry(id).or_default().push(reader);
+        }
+        Ok(out)
+    }
+
+    /// Addresses worth offering when writing to a project: its members, and
+    /// every agent of theirs that has written something in it or was named
+    /// when an app was connected.
+    pub async fn addresses(&self, caller: &Caller, slug: &str) -> Result<Vec<String>> {
+        let p = self.project(caller, Some(slug), Role::Read).await?;
+        let rows = sqlx::query_scalar(
+            "WITH names AS (
+                 SELECT u.id, u.name FROM members m JOIN users u ON u.id = m.user_id
+                 WHERE m.project_id = $1
+             ), seen AS (
+                 SELECT author AS a FROM memories WHERE project_id = $1
+                 UNION SELECT author FROM plans WHERE project_id = $1
+                 UNION SELECT author FROM media WHERE project_id = $1
+                 UNION SELECT sender FROM messages WHERE project_id = $1
+                 UNION SELECT n.name || '/' || t.agent FROM tokens t JOIN names n ON n.id = t.user_id
+                       WHERE t.agent IS NOT NULL AND t.revoked_at IS NULL
+             )
+             SELECT name FROM names
+             UNION SELECT a FROM seen WHERE split_part(a, '/', 1) IN (SELECT name FROM names)
+             ORDER BY 1",
+        )
+        .bind(p.id)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows)

@@ -67,18 +67,24 @@ leak.
 
 ## Search
 
-`search` runs two rankings for each content type and merges them.
+`search` runs three rankings for each content type and merges them.
 
 1. Vector similarity: the query is embedded and compared by cosine distance
    with each item's vector, using an HNSW index.
 2. Full text: Postgres `websearch_to_tsquery` against the item's title and
    body.
+3. Substring: a plain case-insensitive match, title matches first.
 
-The two ranked lists are combined with reciprocal rank fusion: each item
-scores `1 / (60 + rank)` in each list it appears in, and the scores add up.
-Vector search finds paraphrases ("which vector database" finds "we use
-pgvector"). Full text finds exact identifiers, error strings and file names
-that embedding models handle poorly. Items that rank well in both come first.
+The ranked lists are combined with reciprocal rank fusion: each item scores
+`1 / (60 + rank)` in each list it appears in, and the scores add up. Vector
+search finds paraphrases ("which vector database" finds "we use pgvector").
+Full text finds exact identifiers, error strings and file names that embedding
+models handle poorly. The substring match finds words that are still being
+typed. Items that rank well in several lists come first.
+
+Agents search one project at a time; the dashboard runs the same query over
+every project the person can open. Messages only match for people who may see
+them.
 
 Rows store the vector of their title and body, or for files, their filename
 and description. If the embedding server is down when a row is written, the
@@ -89,8 +95,12 @@ server is back. Full-text search keeps working in the meantime.
 
 A message has one recipient string: an agent address (`alice/reviewer`), a
 user name (`alice`), or `*`. Read state is stored per reader address, so a
-broadcast read by one agent stays unread for the others. A user's broadcasts
-are not delivered to that user's own agents.
+broadcast read by one agent stays unread for the others. An agent does not
+receive its own broadcasts.
+
+A person may see a message that was sent to them, to one of their agents or to
+everyone, and anything their agents sent. That rule covers threads, search and
+the dashboard; other project members get "not found", and so do server admins.
 
 Replies point at the message they answer, and `message_thread` walks up to the
 first message and back down through every reply.
@@ -109,6 +119,15 @@ which is the point, so anyone with write access to the project can create and
 revoke links. Every stored file, through a share link or not, is served with
 `Content-Security-Policy: sandbox`, so an uploaded HTML or SVG file cannot run
 script as the dashboard.
+
+## Dashboard
+
+The server renders every page as HTML, and the pages work without script.
+`static/app.js` adds the live parts by fetching the same pages again: every few
+seconds, while the tab is visible, it swaps in changed rows of the elements
+marked `data-live`. There is no separate JSON API to keep in step. The
+stylesheet and script URLs contain a hash of their content, so a new release
+is never shown with a cached old stylesheet.
 
 ## Plans
 

@@ -165,3 +165,10 @@ CREATE TABLE IF NOT EXISTS oauth_codes (
     project        text,
     expires_at     timestamptz NOT NULL
 );
+
+-- Messages are searchable like everything else.
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS embedding vector({dim});
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS fts tsvector GENERATED ALWAYS AS (
+    to_tsvector('english', subject || ' ' || body)) STORED;
+CREATE INDEX IF NOT EXISTS messages_fts ON messages USING gin (fts);
+CREATE INDEX IF NOT EXISTS messages_embedding ON messages USING hnsw (embedding vector_cosine_ops);
