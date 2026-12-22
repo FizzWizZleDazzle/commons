@@ -1,0 +1,7 @@
+commons is starting. The first start downloads the embedding model, which
+takes a few minutes.
+
+Create a user and a token:
+
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "commons.name" . }} -- commons user add <name>
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "commons.name" . }} -- commons token create <name>

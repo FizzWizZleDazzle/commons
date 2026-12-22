@@ -1,0 +1,32 @@
+[package]
+name = "commons"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+description = "Shared memory, plans, files and messages for AI agents"
+repository = "https://github.com/FizzWizZleDazzle/commons"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+axum = { version = "0.8.9", features = ["multipart"] }
+base64 = "0.23.1"
+chrono = { version = "0.4.46", features = ["serde"] }
+clap = { version = "4.6.10", features = ["derive", "env"] }
+hex = "0.4.3"
+mime_guess = "2.0.5"
+pgvector = { version = "0.4.2", features = ["sqlx"] }
+rand = "0.10.5"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+rmcp = { version = "3.17.0", features = ["server", "transport-streamable-http-server", "macros"] }
+schemars = "1.2.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "migrate", "macros"] }
+thiserror = "2.0.21"
+tokio = { version = "1.55.0", features = ["full"] }
+tokio-util = "0.7.20"
+tower-http = { version = "0.7.1", features = ["trace", "limit"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+uuid = { version = "1.29.3", features = ["v4", "serde"] }

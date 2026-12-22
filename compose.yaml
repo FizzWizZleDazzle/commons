@@ -1,0 +1,43 @@
+# Single-machine setup: the server, Postgres with pgvector, and a CPU
+# embedding model. The server listens on http://localhost:8080.
+services:
+  server:
+    build: .
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      DATABASE_URL: postgres://commons:commons@db:5432/commons
+      EMBED_URL: http://embed
+      EMBED_MODEL: BAAI/bge-small-en-v1.5
+      EMBED_DIM: "384"
+    volumes:
+      - media:/data/media
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: commons
+      POSTGRES_PASSWORD: commons
+      POSTGRES_DB: commons
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "commons", "-d", "commons"]
+      interval: 5s
+    restart: unless-stopped
+
+  embed:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.8
+    command: ["--model-id", "BAAI/bge-small-en-v1.5", "--auto-truncate"]
+    volumes:
+      - models:/data
+    restart: unless-stopped
+
+volumes:
+  media:
+  db:
+  models:

@@ -1,0 +1,106 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "commons.name" . }}-media
+  labels: {{- include "commons.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.media.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.media.size }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "commons.name" . }}
+  labels: {{- include "commons.labels" . | nindent 4 }}
+spec:
+  # Media lives on a ReadWriteOnce volume, so one replica.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {{- include "commons.selector" . | nindent 6 }}
+      app.kubernetes.io/component: server
+  template:
+    metadata:
+      labels: {{- include "commons.selector" . | nindent 8 }}
+        app.kubernetes.io/component: server
+    spec:
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: commons
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [serve]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  {{- if .Values.postgres.enabled }}
+                  name: {{ include "commons.name" . }}-db
+                  key: url
+                  {{- else }}
+                  name: {{ required "set externalDatabase.existingSecret or enable postgres" .Values.externalDatabase.existingSecret }}
+                  key: {{ .Values.externalDatabase.existingSecretKey }}
+                  {{- end }}
+            - name: EMBED_URL
+              value: {{ if .Values.embedding.enabled }}{{ printf "http://%s-embed" (include "commons.name" .) | quote }}{{ else }}{{ required "set embedding.url or enable embedding" .Values.embedding.url | quote }}{{ end }}
+            - name: EMBED_MODEL
+              value: {{ .Values.embedding.model | quote }}
+            - name: EMBED_DIM
+              value: {{ .Values.embedding.dim | quote }}
+            {{- with .Values.embedding.apiKeySecret }}
+            - name: EMBED_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . }}
+                  key: api-key
+            {{- end }}
+            - name: ALLOWED_HOSTS
+              value: {{ join "," .Values.allowedHosts | quote }}
+            - name: MAX_MEDIA_BYTES
+              value: {{ .Values.maxMediaBytes | int64 | quote }}
+            - name: MEDIA_DIR
+              value: /data/media
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: media
+              mountPath: /data/media
+      volumes:
+        - name: media
+          persistentVolumeClaim:
+            claimName: {{ include "commons.name" . }}-media
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "commons.name" . }}
+  labels: {{- include "commons.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "commons.selector" . | nindent 4 }}
+    app.kubernetes.io/component: server
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

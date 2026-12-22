@@ -1,0 +1,73 @@
+image:
+  repository: ghcr.io/fizzwizzledazzle/commons
+  tag: ""          # defaults to the chart appVersion
+  pullPolicy: IfNotPresent
+
+# Host names the MCP endpoint answers to. Put your public host name here.
+# Requests with any other Host header are rejected.
+allowedHosts:
+  - localhost
+
+# Upper limit for one uploaded file, in bytes.
+maxMediaBytes: 104857600
+
+media:
+  size: 10Gi
+  storageClass: ""
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 512Mi
+
+# Bundled Postgres with pgvector. Disable it and set externalDatabase.url
+# to use your own server; that server needs the pgvector extension.
+postgres:
+  enabled: true
+  image: pgvector/pgvector:pg17
+  # Leave empty to generate one on install. It is kept across upgrades.
+  password: ""
+  size: 10Gi
+  storageClass: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 2Gi
+
+externalDatabase:
+  # Read from this Secret key when set, instead of the bundled database.
+  existingSecret: ""
+  existingSecretKey: url
+
+# Bundled embedding server (Hugging Face text-embeddings-inference, CPU).
+# Disable it and set embedding.url to use any OpenAI-compatible embeddings API.
+embedding:
+  enabled: true
+  image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.8
+  model: BAAI/bge-small-en-v1.5
+  # Must match the model's output size. Fixed once the database is created.
+  dim: 384
+  url: ""
+  apiKeySecret: ""
+  cacheSize: 5Gi
+  storageClass: ""
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 2Gi
+
+# Cloudflare Tunnel. Create a tunnel in the Cloudflare dashboard, route your
+# host name to http://<release>-commons:8080, and put the tunnel token in a
+# Secret.
+cloudflared:
+  enabled: false
+  image: cloudflare/cloudflared:2026.10.4
+  replicas: 2
+  tokenSecret: cloudflare-tunnel
+  tokenSecretKey: token

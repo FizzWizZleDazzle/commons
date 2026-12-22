@@ -1,0 +1,72 @@
+{{- if .Values.embedding.enabled }}
+{{- $name := printf "%s-embed" (include "commons.name" .) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-cache
+  labels: {{- include "commons.labels" . | nindent 4 }}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.embedding.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.embedding.cacheSize }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "commons.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {{- include "commons.selector" . | nindent 6 }}
+      app.kubernetes.io/component: embed
+  template:
+    metadata:
+      labels: {{- include "commons.selector" . | nindent 8 }}
+        app.kubernetes.io/component: embed
+    spec:
+      containers:
+        - name: embed
+          image: {{ .Values.embedding.image }}
+          args: [--model-id, {{ .Values.embedding.model | quote }}, --auto-truncate]
+          ports:
+            - name: http
+              containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            failureThreshold: 60
+            periodSeconds: 10
+          resources: {{- toYaml .Values.embedding.resources | nindent 12 }}
+          volumeMounts:
+            - name: cache
+              mountPath: /data
+      volumes:
+        - name: cache
+          persistentVolumeClaim:
+            claimName: {{ $name }}-cache
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "commons.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "commons.selector" . | nindent 4 }}
+    app.kubernetes.io/component: embed
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+{{- end }}
