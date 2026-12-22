@@ -4,9 +4,13 @@
 Usage: web.py BASE_URL USER PASSWORD TOKEN
 
 USER must have PASSWORD set and TOKEN must be one of USER's API tokens, with
-write access to project "demo". Exits non-zero on the first failed check.
+write access to project "demo". To test a deployment through a port-forward,
+set SMOKE_HOST to its host name and SMOKE_PUBLIC to its public URL; URLs the
+server hands out are then rewritten to BASE_URL. Exits non-zero on the first
+failed check.
 """
 
+import os
 import base64
 import hashlib
 import json
@@ -37,6 +41,11 @@ def request(method, path, data=None, headers=None, form=None):
     elif data is not None:
         body = data
     url = path if path.startswith("http") else BASE + path
+    public = os.environ.get("SMOKE_PUBLIC")
+    if public and url.startswith(public):
+        url = BASE + url[len(public):]
+    if os.environ.get("SMOKE_HOST"):
+        headers["Host"] = os.environ["SMOKE_HOST"]
     req = urllib.request.Request(url, body, headers, method=method)
     try:
         resp = opener.open(req)
