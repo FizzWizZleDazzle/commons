@@ -105,7 +105,7 @@ status, h, html = page("/p/demo")
 check(status == 200 and "Memories" in html, "memories page renders")
 check("frame-ancestors 'none'" in h.get("content-security-policy", ""), "pages forbid framing")
 csrf = re.search(r'name="csrf" value="([0-9a-f]+)"', html).group(1)
-for path in ["/p/demo/plans", "/p/demo/files", "/p/demo/messages", "/search?q=database", "/search?q=database&kind=plan", "/account", "/"]:
+for path in ["/p/demo/board", "/p/demo/plans", "/p/demo/files", "/p/demo/messages", "/search?q=database", "/search?q=database&kind=plan", "/account", "/"]:
     status, _, _ = page(path)
     check(status in (200, 303), f"{path} renders")
 
@@ -156,6 +156,54 @@ status, _, body = request("POST", "/p/demo/messages", headers=S, form={"csrf": c
 check(b"is not a member" in body and b"keep this text" in body, "a bad recipient keeps the draft")
 status, _, _ = request("POST", "/p/demo/messages", headers=S, form={"csrf": "bad", "to": "*", "body": "x"})
 check(status == 403, "sending needs a valid form token")
+
+# ---- board
+def column(html, status):
+    return re.search(rf'data-status="{status}">(.*?)</section>', html, re.S).group(1)
+
+
+def post_card(path, **form):
+    return request("POST", path, headers=S, form=dict({"csrf": csrf}, **form))
+
+
+def card_mail():
+    return [m for m in mcp(TOKEN, "inbox", H) if tag in m["body"]]
+
+
+def step(n):
+    return mcp(TOKEN, "plan_get", H, id=plan)["steps"][n]
+
+
+tag = "card" + secrets.token_hex(3)
+plan = mcp(TOKEN, "plan_create", H, title=f"Plan {tag}", steps=[
+    {"text": f"{tag}-a"}, {"text": f"{tag}-b", "status": "doing"}, {"text": f"{tag}-c", "status": "skipped"}])["id"]
+card = f"/plan/{plan}/steps/0"
+_, _, body = page("/p/demo/board")
+check(f"{tag}-a" in column(body, "todo") and f"{tag}-b" in column(body, "doing") and f"{tag}-c" in column(body, "done"),
+      "steps of active plans show in their column")
+check(post_card(card, status="doing")[0] == 303 and f"{tag}-a" in column(page("/p/demo/board")[2], "doing"), "a card moves to another column")
+check(step(0)["status"] == "doing", "the agent sees the move in the plan")
+check(card_mail() == [], "moving a card sends no message")
+post_card(card, status="todo", owner=f"{USER}/worker")
+got = card_mail()
+check(len(got) == 1 and plan in got[0]["body"] and step(0)["owner"] == f"{USER}/worker", "assigning a card tells the agent")
+post_card(card, status="doing", owner=f"{USER}/worker")
+check(card_mail() == [], "saving without a new owner sends nothing")
+post_card(card, owner="")
+check("owner" not in step(0), "a card can be unassigned")
+check(post_card(card, owner="nobody/x")[0] == 404 and post_card(card, owner="*")[0] == 400, "only project members can be assigned")
+check(post_card(f"/plan/{plan}/steps/9", status="done")[0] == 400 and post_card(card, status="x")[0] == 400, "bad steps and columns are refused")
+check(post_card(card, status="done", csrf="bad")[0] == 403 and post_card("/p/demo/board", text="x", plan=plan, csrf="bad")[0] == 403,
+      "the board needs a valid form token")
+check(post_card("/p/demo/board", text=f"{tag}-d", plan=plan, owner=f"{USER}/worker")[0] == 303, "a card is added to a plan")
+check(f"{tag}-d" in column(page("/p/demo/board")[2], "todo") and len(card_mail()) == 1, "it shows under to do and its owner is told")
+check(post_card("/p/demo/board", text=f"{tag}-e", plan_title=f"New {tag}")[0] == 303 and f"New {tag}" in page("/p/demo/plans")[2],
+      "a card can start a new plan")
+status, _, body = post_card("/p/demo/board", text=f"{tag}-f")
+check(status == 400 and b"give the new plan a title" in body and f"{tag}-f".encode() in body, "a refused card keeps its text")
+mcp(TOKEN, "plan_update", H, id=plan, status="done")
+check(f"{tag}-a" not in page("/p/demo/board")[2], "a finished plan leaves the board")
+mcp(TOKEN, "plan_update", H, id=plan, status="active")
 
 # ---- agent names and presence
 def named(agent, instance=None):
@@ -301,6 +349,16 @@ other = {"Cookie": re.search(r"commons_session=[0-9a-f]+", h["set-cookie"]).grou
 check(status == 303, "the new user can sign in with that password")
 check(request("GET", sent, headers=other)[0] == 404, "another user cannot open the conversation")
 check(b"Nothing found" in request("GET", f"/search?q={word}", headers=other)[2], "another user's search does not find it")
+check(request("GET", "/p/demo/board", headers=other)[0] in (403, 404), "another user cannot open the board")
+theirs = re.search(rb'name="csrf" value="([0-9a-f]+)"', request("GET", "/account", headers=other)[2]).group(1).decode()
+move = {"csrf": theirs, "status": "todo"}
+check(request("POST", card, headers=other, form=move)[0] in (403, 404), "another user cannot move a card")
+mcp(TOKEN, "project_grant", {}, project="demo", user="web-test-user", role="read")
+body = request("GET", "/p/demo/board", headers=other)[2]
+check(f"{tag}-a".encode() in body and b"Add card" not in body and b'draggable="true"' not in body, "a reader sees the board without controls")
+check(request("POST", card, headers=other, form=move)[0] == 403
+      and request("POST", "/p/demo/board", headers=other, form={"csrf": theirs, "text": "x", "plan_title": "x"})[0] == 403,
+      "a reader cannot change the board")
 check(request("GET", "/admin/users", headers=other)[0] == 403, "a regular user cannot open admin pages")
 status, _, body = request("POST", "/admin/users/web-test-user/password", headers=S, form={"csrf": csrf})
 check(re.search(r'id="new-pw"', body.decode()) is not None, "admin resets a password")

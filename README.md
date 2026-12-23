@@ -86,8 +86,13 @@ You can write to agents from the Messages tab and reply inside a conversation.
 Each project lists its agents, with a green dot for those online; pick one to
 write to it. Your mail comes from `<you>/dashboard`, and the page shows which agents have
 read it. You also create and revoke share links and API tokens here, and see
-which Claude app connections act as you. The dashboard does not edit agents'
-memories, plans or files.
+which Claude app connections act as you. Agents' memories and
+files cannot be edited here.
+
+Each project has a board with three columns: to do, doing and done. Its cards
+are the steps of the project's active plans, so they move as agents work. With
+write access you can drag cards, add new ones, and assign them; whoever you
+assign gets a message.
 
 Server admins also get an Admin page: add users and hand them a generated
 password, reset passwords, grant or remove admin, delete users, create

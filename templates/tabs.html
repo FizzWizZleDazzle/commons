@@ -10,6 +10,7 @@
 </div>
 <nav class="tabs" aria-label="Sections">
   <a href="/p/{{ c.current }}"{% if c.tab == "memories" %} aria-current="page"{% endif %}>Memories</a>
+  <a href="/p/{{ c.current }}/board"{% if c.tab == "board" %} aria-current="page"{% endif %}>Board</a>
   <a href="/p/{{ c.current }}/plans"{% if c.tab == "plans" %} aria-current="page"{% endif %}>Plans</a>
   <a href="/p/{{ c.current }}/files"{% if c.tab == "files" %} aria-current="page"{% endif %}>Files</a>
   <a href="/p/{{ c.current }}/messages"{% if c.tab == "messages" %} aria-current="page"{% endif %}>Messages</a>

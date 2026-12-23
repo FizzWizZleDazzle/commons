@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Board - commons{% endblock %}
+{% block content %}
+{% include "tabs.html" %}
+{% if can_write %}
+<details class="compose"{% if error.is_some() %} open{% endif %}>
+  <summary class="btn">Add card</summary>
+  <form class="mail" method="post" action="/p/{{ c.current }}/board">
+    <input type="hidden" name="csrf" value="{{ c.csrf }}">
+    {% if let Some(e) = error %}<div class="notice error" role="alert">{{ e }}</div>{% endif %}
+    <label><span>Card</span><input name="text" value="{{ draft.text }}" placeholder="What needs doing" autocomplete="off" required></label>
+    <label><span>Plan</span><select name="plan">
+      {% for p in plans %}<option value="{{ p.id }}"{% if draft.plan == p.id.to_string() %} selected{% endif %}>{{ p.title }}</option>{% endfor %}
+      <option value=""{% if error.is_some() && draft.plan.is_empty() %} selected{% endif %}>New plan</option>
+    </select></label>
+    <label class="new-plan"><span>Title</span><input name="plan_title" value="{{ draft.plan_title }}" placeholder="Title of the new plan" maxlength="200" autocomplete="off"></label>
+    <label><span>Assign</span><input name="owner" list="owners" value="{{ draft.owner }}" placeholder="Optional: user/agent" autocapitalize="none" autocomplete="off"></label>
+    <div class="row"><button class="btn" type="submit">Add</button><span class="faint small">Whoever you assign gets a message.</span></div>
+  </form>
+</details>
+<datalist id="owners">{% for a in addresses %}<option value="{{ a }}"></option>{% endfor %}</datalist>
+{% endif %}
+<div class="notice error" id="board-error" role="alert" hidden>That move was not saved. Reload the page and try again.</div>
+<div class="board" data-csrf="{{ c.csrf }}" data-live>
+  {% for col in columns %}
+  <section class="column" data-status="{{ col.status }}">
+    <h2>{{ col.name }}<span>{{ col.cards.len() }}</span></h2>
+    <ul class="cards">
+      {% for k in col.cards %}
+      <li class="task {{ k.step.status }}" data-key="{{ k.plan }}:{{ k.index }}" data-rev="{{ k.step.status }} {{ k.step.owner.as_deref().unwrap_or_default() }}"{% if can_write %} data-url="/plan/{{ k.plan }}/steps/{{ k.index }}" draggable="true"{% endif %}>
+        <div class="top">
+          <div class="txt">{{ k.step.text }}</div>
+          {% if can_write %}
+          <details class="menu right">
+            <summary aria-label="Change card"></summary>
+            <div class="pop">
+              <form method="post" action="/plan/{{ k.plan }}/steps/{{ k.index }}">
+                <input type="hidden" name="csrf" value="{{ c.csrf }}">
+                <label>Column<select name="status">{% for (v, n) in statuses %}<option value="{{ v }}"{% if k.step.status == *v %} selected{% endif %}>{{ n }}</option>{% endfor %}</select></label>
+                <label>Assigned to<input name="owner" list="owners" value="{{ k.step.owner.as_deref().unwrap_or_default() }}" placeholder="user/agent" autocapitalize="none" autocomplete="off"></label>
+                <button class="btn" type="submit">Save</button>
+              </form>
+            </div>
+          </details>
+          {% endif %}
+        </div>
+        {% if let Some(n) = k.step.note %}<div class="note">{{ n }}</div>{% endif %}
+        <a class="plan" href="/plan/{{ k.plan }}" draggable="false">{{ k.plan_title }}</a>
+        {% if let Some(o) = k.step.owner %}{{ crate::web::who(o)|safe }}{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

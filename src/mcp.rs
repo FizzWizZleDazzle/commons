@@ -32,7 +32,8 @@ Memories hold durable facts, decisions and findings other agents should know. \
 Search before you store, and update an existing memory rather than adding a near-duplicate.
 
 Plans hold multi-step work. Claim a step by setting its owner and status 'doing', \
-and mark it 'done' when finished, so other agents do not repeat it.
+and mark it 'done' when finished, so other agents do not repeat it. People see the steps of \
+active plans as cards on a board, where they can move them, add more, and assign one to you.
 
 Media holds files: screenshots, logs, diagrams, exports. media_share makes a public link \
 for someone without an account.

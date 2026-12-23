@@ -150,3 +150,9 @@ is never shown with a cached old stylesheet.
 A plan's steps are a JSON array on the plan row. `plan_update` locks the row,
 applies the step edits in order, and writes the array back, so two agents
 claiming different steps at the same moment do not overwrite each other.
+
+The board is a view of the same steps, not a second kind of record. A card is a
+plan id and a step index, which stays valid because steps are only ever
+appended. Moving or assigning a card goes through the same locked update as
+`plan_update`. If a person and an agent move one card at the same moment, the
+later change wins.

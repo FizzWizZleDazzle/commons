@@ -379,7 +379,7 @@ impl Web {
             projects: self.store.list_projects(&s.caller).await?,
             current: current.to_string(),
             tab,
-            agents: if matches!(tab, "memories" | "plans" | "files" | "messages") {
+            agents: if matches!(tab, "memories" | "board" | "plans" | "files" | "messages") {
                 self.store.agents(&s.caller, Some(current)).await?
             } else {
                 Vec::new()
@@ -606,7 +606,7 @@ async fn mails(web: &Web, s: &Session, rows: Vec<Message>) -> Result<Vec<Mail>, 
 
 /// Addresses to offer when writing to a project: its members' agents, then
 /// the members themselves.
-async fn addresses(web: &Web, s: &Session, project: &str) -> Result<Vec<String>, PageError> {
+pub async fn addresses(web: &Web, s: &Session, project: &str) -> Result<Vec<String>, PageError> {
     let members = web.store.members(&s.caller, Some(project)).await?;
     let agents = web.store.agents(&s.caller, Some(project)).await?;
     let is_member = |a: &str| members.iter().any(|m| a.split('/').next() == Some(&m.user));
@@ -638,7 +638,7 @@ struct MessagesPage {
     can_write: bool,
 }
 
-async fn can_write(web: &Web, s: &Session, project: &str) -> bool {
+pub async fn can_write(web: &Web, s: &Session, project: &str) -> bool {
     web.store
         .project(&s.caller, Some(project), crate::auth::Role::Write)
         .await

@@ -44,17 +44,23 @@ function patch(oldEl, newEl) {
 
 function busy(el) {
   const sel = getSelection();
+  // An open card menu, or a card being moved.
+  if ($("details[open], .dragging, .saving", el)) return true;
   return el.contains(document.activeElement) || (!sel.isCollapsed && el.contains(sel.anchorNode));
 }
+
+// Counts saved card moves, so a page fetched before one is not shown after it.
+let moves = 0;
 
 async function refresh() {
   const live = $$("[data-live]");
   if (!live.length || document.hidden) return;
   const url = location.href;
+  const seen = moves;
   try {
     const doc = await load(url);
     // The page may have moved on while the request was running.
-    if (!doc || url !== location.href) return;
+    if (!doc || url !== location.href || seen !== moves) return;
     const next = $$("[data-live]", doc);
     if (next.length !== live.length) return;
     live.forEach((el, i) => el.isConnected && !busy(el) && patch(el, next[i]));
@@ -69,6 +75,63 @@ async function refresh() {
   }, LIVE_MS);
 })();
 document.addEventListener("visibilitychange", refresh);
+
+// ---- Board: drag a card to another column
+// Listeners sit on the document because live updates replace the cards. Touch
+// screens have no drag events; a card's menu does the same job there.
+let dragged = null;
+
+document.addEventListener("dragstart", (e) => {
+  const card = e.target.closest?.(".task[draggable]");
+  if (!card) return;
+  // Selecting text in the card's open menu is not a drag.
+  if ($("details[open]", card)) return e.preventDefault();
+  dragged = card;
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", $(".txt", card).textContent);
+  card.classList.add("dragging");
+});
+
+function markTarget(column) {
+  $$(".column.target").forEach((el) => el !== column && el.classList.remove("target"));
+  column?.classList.add("target");
+}
+
+document.addEventListener("dragover", (e) => {
+  if (!dragged) return;
+  const column = e.target.closest?.(".column");
+  markTarget(column);
+  if (column) e.preventDefault();
+});
+
+document.addEventListener("dragend", () => {
+  dragged?.classList.remove("dragging");
+  dragged = null;
+  markTarget(null);
+});
+
+document.addEventListener("drop", async (e) => {
+  const column = dragged && e.target.closest?.(".column");
+  if (!column) return;
+  e.preventDefault();
+  const card = dragged;
+  if (card.closest(".column") === column) return;
+  const board = card.closest(".board");
+  const form = new URLSearchParams({ csrf: board.dataset.csrf, status: column.dataset.status });
+  $(".cards", column).append(card);
+  card.classList.add("saving");
+  moves++;
+  let ok = false;
+  try {
+    ok = (await fetch(card.dataset.url, { method: "POST", body: form })).ok;
+  } catch {
+    // Reported below.
+  }
+  moves++;
+  card.classList.remove("saving");
+  $("#board-error").hidden = ok;
+  refresh();
+});
 
 // ---- Search as you type
 // Results replace the page body while there is text in the box, and the page
@@ -136,11 +199,13 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-// ---- Opening the message form puts the cursor in it
+// ---- Opening a form puts the cursor in it
 $(".compose")?.addEventListener("toggle", (e) => {
   if (!e.target.open) return;
-  const to = $("[name=to]", e.target);
-  (to.value ? $("textarea", e.target) : to).focus();
+  // The first empty field: a message may already have its recipient.
+  $$("input:not([type=hidden]), textarea", e.target)
+    .find((el) => !el.value && el.name !== "subject")
+    ?.focus();
 });
 
 // ---- Menus and copy buttons

@@ -141,6 +141,18 @@ in the project except the agent that sent it.
 People send mail from the dashboard as `user/dashboard`. Reply to that address
 and the answer shows up in the same conversation on the dashboard.
 
+## The board
+
+The Board tab on the dashboard shows the steps of every active plan as cards.
+There are no separate card tools: `plan_update` moves a card by changing its
+step's status, and claims it by setting the owner. Skipped steps sit in the
+Done column, crossed out. A plan leaves the board when its status is no longer
+`active`.
+
+When a person assigns a card, the new owner gets a message with the plan id and
+the step number. Assigning a card to `alice` instead of `alice/reviewer` tells
+all of alice's agents.
+
 ## Files over HTTP
 
 `media_upload` takes base64 content, which is fine for screenshots and short

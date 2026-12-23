@@ -497,14 +497,19 @@ impl Store {
         Ok(id)
     }
 
-    async fn plan_project(&self, caller: &Caller, id: Uuid, min: Role) -> Result<Project> {
-        let slug: String = sqlx::query_scalar(
+    /// The project a plan belongs to. Does not check access.
+    pub async fn plan_slug(&self, id: Uuid) -> Result<String> {
+        sqlx::query_scalar(
             "SELECT p.slug FROM plans x JOIN projects p ON p.id = x.project_id WHERE x.id = $1",
         )
         .bind(id)
         .fetch_optional(&self.pool)
         .await?
-        .ok_or_else(|| Error::NotFound(format!("plan {id} not found")))?;
+        .ok_or_else(|| Error::NotFound(format!("plan {id} not found")))
+    }
+
+    async fn plan_project(&self, caller: &Caller, id: Uuid, min: Role) -> Result<Project> {
+        let slug = self.plan_slug(id).await?;
         self.project(caller, Some(&slug), min).await
     }
 
@@ -540,6 +545,21 @@ impl Store {
         .bind(p.id)
         .bind(status)
         .bind(limit.clamp(1, 200))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    /// Active plans with their steps, oldest first so the board keeps its
+    /// order while agents work.
+    pub async fn active_plans(&self, caller: &Caller, slug: &str) -> Result<Vec<Plan>> {
+        let p = self.project(caller, Some(slug), Role::Read).await?;
+        let rows = sqlx::query_as(
+            "SELECT id, author, title, body, status, steps, created_at, updated_at
+             FROM plans WHERE project_id = $1 AND status = 'active'
+             ORDER BY created_at, id",
+        )
+        .bind(p.id)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows)
@@ -802,6 +822,34 @@ fn valid_recipient(to: &str) -> bool {
 }
 
 impl Store {
+    /// Refuses addresses that are malformed or outside the project.
+    pub async fn check_recipient(&self, p: &Project, to: &str) -> Result<()> {
+        if !valid_recipient(to) {
+            return Err(Error::BadRequest(format!(
+                "invalid recipient '{to}': use '*', a user name, or 'user/agent'"
+            )));
+        }
+        if to == "*" {
+            return Ok(());
+        }
+        let user = to.split('/').next().unwrap_or(to);
+        let member: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM members m JOIN users u ON u.id = m.user_id
+                            WHERE m.project_id = $1 AND u.name = $2)",
+        )
+        .bind(p.id)
+        .bind(user)
+        .fetch_one(&self.pool)
+        .await?;
+        if !member {
+            return Err(Error::NotFound(format!(
+                "user '{user}' is not a member of project '{}'",
+                p.slug
+            )));
+        }
+        Ok(())
+    }
+
     pub async fn send(
         &self,
         caller: &Caller,
@@ -811,29 +859,8 @@ impl Store {
         body: &str,
         reply_to: Option<Uuid>,
     ) -> Result<Uuid> {
-        if !valid_recipient(to) {
-            return Err(Error::BadRequest(format!(
-                "invalid recipient '{to}': use '*', a user name, or 'user/agent'"
-            )));
-        }
         let p = self.project(caller, slug, Role::Write).await?;
-        let user = to.split('/').next().unwrap_or(to);
-        if to != "*" {
-            let member: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM members m JOIN users u ON u.id = m.user_id
-                                WHERE m.project_id = $1 AND u.name = $2)",
-            )
-            .bind(p.id)
-            .bind(user)
-            .fetch_one(&self.pool)
-            .await?;
-            if !member {
-                return Err(Error::NotFound(format!(
-                    "user '{user}' is not a member of project '{}'",
-                    p.slug
-                )));
-            }
-        }
+        self.check_recipient(&p, to).await?;
         if body.trim().is_empty() {
             return Err(Error::BadRequest("the message is empty".into()));
         }
